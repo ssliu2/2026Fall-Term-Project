@@ -1,0 +1,3073 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Fourier Series Playground</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #0a0523;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+    cursor: default;
+    image-rendering: auto;
+  }
+</style>
+</head>
+<body>
+<canvas id="appCanvas" width="1000" height="600"></canvas>
+<script>
+"use strict";
+/*
+ * Standalone HTML5 Canvas port of the cmu_graphics "Fourier Series
+ * Playground" term project (main.py). Ported by hand, function-for-function,
+ * so the running behavior matches the original app: same math, same
+ * pages, same interactions. No cmu_graphics, no Python, no server -
+ * just one HTML file that runs anywhere in a browser.
+ */
+
+const canvas = document.getElementById('appCanvas');
+const ctx = canvas.getContext('2d');
+
+// ====================
+// DRAW HELPERS (cmu_graphics-style primitives on top of Canvas 2D)
+// ====================
+
+function rgb(r, g, b) {
+  return `rgb(${r},${g},${b})`;
+}
+
+function drawRect(x, y, w, h, opts = {}) {
+  const { fill = null, border = null, borderWidth = 1, opacity = 100, dashes = false } = opts;
+  ctx.save();
+  ctx.globalAlpha = opacity / 100;
+  ctx.setLineDash(dashes ? [6, 4] : []);
+  if (fill) { ctx.fillStyle = fill; ctx.fillRect(x, y, w, h); }
+  if (border) { ctx.strokeStyle = border; ctx.lineWidth = borderWidth; ctx.strokeRect(x, y, w, h); }
+  ctx.restore();
+}
+
+function drawCircle(cx_, cy_, r, opts = {}) {
+  const { fill = null, border = null, borderWidth = 1, opacity = 100, dashes = false } = opts;
+  ctx.save();
+  ctx.globalAlpha = opacity / 100;
+  ctx.setLineDash(dashes ? [6, 4] : []);
+  ctx.beginPath();
+  ctx.arc(cx_, cy_, Math.max(r, 0), 0, Math.PI * 2);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (border) { ctx.strokeStyle = border; ctx.lineWidth = borderWidth; ctx.stroke(); }
+  ctx.restore();
+}
+
+function drawLine(x1, y1, x2, y2, opts = {}) {
+  const { fill = 'black', lineWidth = 1, opacity = 100, dashes = false, arrowEnd = false } = opts;
+  ctx.save();
+  ctx.globalAlpha = opacity / 100;
+  ctx.setLineDash(dashes ? [6, 4] : []);
+  ctx.strokeStyle = fill;
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  if (arrowEnd) {
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const size = 9;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - size * Math.cos(angle - 0.4), y2 - size * Math.sin(angle - 0.4));
+    ctx.lineTo(x2 - size * Math.cos(angle + 0.4), y2 - size * Math.sin(angle + 0.4));
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawLabel(text, x, y, opts = {}) {
+  const { fill = 'black', size = 16, bold = false, italic = false, align = 'center', font = 'Arial', opacity = 100 } = opts;
+  ctx.save();
+  ctx.globalAlpha = opacity / 100;
+  let fontStr = '';
+  if (italic) fontStr += 'italic ';
+  if (bold) fontStr += 'bold ';
+  fontStr += `${size}px ${font}`;
+  ctx.font = fontStr;
+  ctx.fillStyle = fill;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(text), x, y);
+  ctx.restore();
+}
+
+function drawPolygon(coords, opts = {}) {
+  const { fill = null, border = null, borderWidth = 1, opacity = 100 } = opts;
+  ctx.save();
+  ctx.globalAlpha = opacity / 100;
+  ctx.beginPath();
+  ctx.moveTo(coords[0], coords[1]);
+  for (let i = 2; i < coords.length; i += 2) {
+    ctx.lineTo(coords[i], coords[i + 1]);
+  }
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (border) { ctx.strokeStyle = border; ctx.lineWidth = borderWidth; ctx.stroke(); }
+  ctx.restore();
+}
+
+function rounded(v) {
+  return Math.round(v);
+}
+
+// ====================
+// COMPLEX NUMBER HELPERS (JS has no built-in complex type)
+// ====================
+
+function cx(re, im = 0) { return { re, im }; }
+function cAdd(a, b) { return cx(a.re + b.re, a.im + b.im); }
+function cSub(a, b) { return cx(a.re - b.re, a.im - b.im); }
+function cMul(a, b) { return cx(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re); }
+function cScale(a, s) { return cx(a.re * s, a.im * s); }
+function cDiv(a, b) {
+  const d = b.re * b.re + b.im * b.im;
+  return cx((a.re * b.re + a.im * b.im) / d, (a.im * b.re - a.re * b.im) / d);
+}
+function cExpI(theta) { return cx(Math.cos(theta), Math.sin(theta)); } // e^(i*theta)
+function cAbs(a) { return Math.hypot(a.re, a.im); }
+function cPhase(a) { return Math.atan2(a.im, a.re); }
+function cSum(arr) { let s = cx(0, 0); for (const a of arr) s = cAdd(s, a); return s; }
+
+
+// ====================
+// GLYPH DATA (outline of lowercase italic f, Times New Roman Italic)
+// ====================
+const ITALIC_F_POINTS = [
+    [0.14788, -0.19089], [0.14590, -0.18362], [0.14391, -0.17635], [0.14193, -0.16908],
+    [0.13995, -0.16182], [0.13483, -0.15866], [0.12730, -0.15866], [0.11976, -0.15866],
+    [0.11223, -0.15866], [0.10470, -0.15866], [0.09717, -0.15866], [0.08963, -0.15866],
+    [0.08210, -0.15866], [0.07457, -0.15866], [0.06761, -0.15792], [0.06578, -0.15061],
+    [0.06394, -0.14331], [0.06210, -0.13600], [0.06026, -0.12870], [0.05842, -0.12139],
+    [0.05658, -0.11409], [0.05474, -0.10678], [0.05290, -0.09948], [0.05107, -0.09217],
+    [0.04923, -0.08487], [0.04739, -0.07757], [0.04555, -0.07026], [0.04371, -0.06296],
+    [0.04187, -0.05565], [0.04003, -0.04835], [0.03819, -0.04104], [0.03636, -0.03374],
+    [0.03452, -0.02643], [0.03268, -0.01913], [0.03084, -0.01182], [0.02900, -0.00452],
+    [0.02716, 0.00279], [0.02532, 0.01009], [0.02348, 0.01740], [0.02165, 0.02470],
+    [0.01981, 0.03201], [0.01797, 0.03931], [0.01613, 0.04662], [0.01429, 0.05392],
+    [0.01242, 0.06122], [0.01055, 0.06851], [0.00866, 0.07580], [0.00673, 0.08309],
+    [0.00480, 0.09037], [0.00282, 0.09764], [0.00084, 0.10490], [-0.00120, 0.11216],
+    [-0.00324, 0.11941], [-0.00532, 0.12664], [-0.00742, 0.13388], [-0.00957, 0.14110],
+    [-0.01174, 0.14831], [-0.01394, 0.15551], [-0.01618, 0.16271], [-0.01846, 0.16989],
+    [-0.02078, 0.17705], [-0.02314, 0.18421], [-0.02553, 0.19135], [-0.02799, 0.19847],
+    [-0.03047, 0.20558], [-0.03303, 0.21267], [-0.03562, 0.21974], [-0.03828, 0.22679],
+    [-0.04100, 0.23381], [-0.04377, 0.24082], [-0.04663, 0.24778], [-0.04955, 0.25473],
+    [-0.05254, 0.26164], [-0.05564, 0.26850], [-0.05882, 0.27533], [-0.06210, 0.28212],
+    [-0.06542, 0.28888], [-0.06883, 0.29560], [-0.07230, 0.30228], [-0.07584, 0.30893],
+    [-0.07948, 0.31552], [-0.08318, 0.32209], [-0.08700, 0.32858], [-0.09086, 0.33504],
+    [-0.09488, 0.34142], [-0.09896, 0.34775], [-0.10314, 0.35401], [-0.10747, 0.36018],
+    [-0.11187, 0.36629], [-0.11642, 0.37229], [-0.12111, 0.37819], [-0.12590, 0.38400],
+    [-0.13085, 0.38967], [-0.13597, 0.39520], [-0.14122, 0.40060], [-0.14662, 0.40585],
+    [-0.15222, 0.41089], [-0.15800, 0.41572], [-0.16394, 0.42034], [-0.17005, 0.42475],
+    [-0.17632, 0.42892], [-0.18273, 0.43287], [-0.18928, 0.43659], [-0.19598, 0.44004],
+    [-0.20283, 0.44317], [-0.20981, 0.44599], [-0.21692, 0.44849], [-0.22414, 0.45063],
+    [-0.23147, 0.45234], [-0.23888, 0.45366], [-0.24636, 0.45458], [-0.25388, 0.45502],
+    [-0.26141, 0.45504], [-0.26891, 0.45444], [-0.27633, 0.45316], [-0.28359, 0.45117],
+    [-0.29061, 0.44844], [-0.29729, 0.44497], [-0.30356, 0.44080], [-0.30942, 0.43607],
+    [-0.31459, 0.43061], [-0.31864, 0.42427], [-0.32135, 0.41726], [-0.32264, 0.40985],
+    [-0.32266, 0.40233], [-0.32116, 0.39496], [-0.31808, 0.38810], [-0.31364, 0.38203],
+    [-0.30821, 0.37683], [-0.30198, 0.37261], [-0.29509, 0.36959], [-0.28778, 0.36782],
+    [-0.28028, 0.36723], [-0.27279, 0.36788], [-0.26563, 0.37017], [-0.25925, 0.37414],
+    [-0.25396, 0.37948], [-0.25021, 0.38597], [-0.24864, 0.39331], [-0.24950, 0.40075],
+    [-0.25270, 0.40754], [-0.25752, 0.41331], [-0.26297, 0.41851], [-0.26667, 0.42490],
+    [-0.26355, 0.43145], [-0.25672, 0.43445], [-0.24923, 0.43508], [-0.24171, 0.43464],
+    [-0.23429, 0.43340], [-0.22701, 0.43147], [-0.21991, 0.42895], [-0.21302, 0.42591],
+    [-0.20634, 0.42243], [-0.19989, 0.41855], [-0.19373, 0.41421], [-0.18788, 0.40947],
+    [-0.18234, 0.40437], [-0.17711, 0.39896], [-0.17218, 0.39326], [-0.16754, 0.38733],
+    [-0.16318, 0.38118], [-0.15913, 0.37484], [-0.15535, 0.36832], [-0.15183, 0.36166],
+    [-0.14851, 0.35490], [-0.14539, 0.34805], [-0.14241, 0.34112], [-0.13960, 0.33414],
+    [-0.13691, 0.32710], [-0.13433, 0.32002], [-0.13187, 0.31291], [-0.12950, 0.30576],
+    [-0.12729, 0.29855], [-0.12519, 0.29132], [-0.12314, 0.28407], [-0.12113, 0.27681],
+    [-0.11914, 0.26955], [-0.11716, 0.26228], [-0.11520, 0.25501], [-0.11325, 0.24773],
+    [-0.11131, 0.24045], [-0.10938, 0.23317], [-0.10745, 0.22589], [-0.10553, 0.21861],
+    [-0.10362, 0.21132], [-0.10171, 0.20403], [-0.09980, 0.19675], [-0.09790, 0.18946],
+    [-0.09600, 0.18217], [-0.09410, 0.17488], [-0.09222, 0.16759], [-0.09035, 0.16029],
+    [-0.08847, 0.15299], [-0.08660, 0.14570], [-0.08472, 0.13840], [-0.08285, 0.13111],
+    [-0.08097, 0.12381], [-0.07910, 0.11652], [-0.07722, 0.10922], [-0.07535, 0.10193],
+    [-0.07347, 0.09463], [-0.07160, 0.08733], [-0.06972, 0.08004], [-0.06785, 0.07274],
+    [-0.06597, 0.06545], [-0.06410, 0.05815], [-0.06222, 0.05086], [-0.06035, 0.04356],
+    [-0.05847, 0.03627], [-0.05660, 0.02897], [-0.05472, 0.02167], [-0.05285, 0.01438],
+    [-0.05097, 0.00708], [-0.04909, -0.00021], [-0.04722, -0.00751], [-0.04534, -0.01480],
+    [-0.04347, -0.02210], [-0.04159, -0.02939], [-0.03972, -0.03669], [-0.03784, -0.04399],
+    [-0.03597, -0.05128], [-0.03409, -0.05858], [-0.03222, -0.06587], [-0.03034, -0.07317],
+    [-0.02847, -0.08046], [-0.02659, -0.08776], [-0.02472, -0.09505], [-0.02284, -0.10235],
+    [-0.02097, -0.10964], [-0.01909, -0.11694], [-0.01722, -0.12424], [-0.01534, -0.13153],
+    [-0.01347, -0.13883], [-0.01159, -0.14612], [-0.00972, -0.15342], [-0.01049, -0.15866],
+    [-0.01803, -0.15866], [-0.02556, -0.15866], [-0.03309, -0.15866], [-0.04062, -0.15866],
+    [-0.04816, -0.15866], [-0.05569, -0.15866], [-0.06322, -0.15866], [-0.07075, -0.15866],
+    [-0.07829, -0.15866], [-0.08582, -0.15866], [-0.09333, -0.15868], [-0.09177, -0.16605],
+    [-0.09020, -0.17342], [-0.08864, -0.18078], [-0.08708, -0.18815], [-0.08176, -0.19091],
+    [-0.07423, -0.19103], [-0.06670, -0.19129], [-0.05918, -0.19170], [-0.05167, -0.19233],
+    [-0.04420, -0.19326], [-0.03678, -0.19459], [-0.02954, -0.19662], [-0.02263, -0.19961],
+    [-0.01616, -0.20346], [-0.01018, -0.20803], [-0.00468, -0.21318], [0.00034, -0.21879],
+    [0.00491, -0.22478], [0.00913, -0.23101], [0.01312, -0.23740], [0.01695, -0.24389],
+    [0.02064, -0.25045], [0.02423, -0.25707], [0.02773, -0.26375], [0.03116, -0.27045],
+    [0.03454, -0.27719], [0.03789, -0.28393], [0.04130, -0.29065], [0.04478, -0.29733],
+    [0.04832, -0.30398], [0.05194, -0.31058], [0.05563, -0.31715], [0.05941, -0.32366],
+    [0.06329, -0.33012], [0.06727, -0.33652], [0.07136, -0.34284], [0.07556, -0.34909],
+    [0.07990, -0.35525], [0.08439, -0.36130], [0.08905, -0.36722], [0.09389, -0.37299],
+    [0.09886, -0.37865], [0.10396, -0.38419], [0.10918, -0.38962], [0.11453, -0.39492],
+    [0.12001, -0.40009], [0.12563, -0.40511], [0.13138, -0.40998], [0.13728, -0.41466],
+    [0.14332, -0.41915], [0.14951, -0.42345], [0.15582, -0.42755], [0.16230, -0.43140],
+    [0.16891, -0.43502], [0.17562, -0.43843], [0.18246, -0.44158], [0.18941, -0.44449],
+    [0.19648, -0.44710], [0.20365, -0.44940], [0.21092, -0.45134], [0.21829, -0.45293],
+    [0.22573, -0.45407], [0.23323, -0.45479], [0.24075, -0.45504], [0.24828, -0.45482],
+    [0.25578, -0.45417], [0.26323, -0.45305], [0.27057, -0.45137], [0.27775, -0.44910],
+    [0.28470, -0.44619], [0.29132, -0.44261], [0.29755, -0.43837], [0.30332, -0.43353],
+    [0.30864, -0.42821], [0.31340, -0.42238], [0.31740, -0.41601], [0.32041, -0.40911],
+    [0.32219, -0.40180], [0.32266, -0.39429], [0.32189, -0.38681], [0.31981, -0.37958],
+    [0.31638, -0.37289], [0.31174, -0.36698], [0.30609, -0.36201], [0.29956, -0.35828],
+    [0.29241, -0.35597], [0.28495, -0.35500], [0.27742, -0.35523], [0.27006, -0.35677],
+    [0.26320, -0.35983], [0.25726, -0.36444], [0.25252, -0.37027], [0.24949, -0.37713],
+    [0.24847, -0.38457], [0.24960, -0.39199], [0.25227, -0.39903], [0.25573, -0.40571],
+    [0.25908, -0.41246], [0.26115, -0.41965], [0.25929, -0.42685], [0.25359, -0.43161],
+    [0.24643, -0.43387], [0.23894, -0.43453], [0.23141, -0.43428], [0.22393, -0.43342],
+    [0.21655, -0.43191], [0.20934, -0.42975], [0.20235, -0.42696], [0.19563, -0.42355],
+    [0.18923, -0.41958], [0.18317, -0.41511], [0.17741, -0.41026], [0.17190, -0.40513],
+    [0.16665, -0.39973], [0.16166, -0.39408], [0.15690, -0.38825], [0.15235, -0.38224],
+    [0.14803, -0.37607], [0.14391, -0.36977], [0.13997, -0.36335], [0.13619, -0.35683],
+    [0.13258, -0.35022], [0.12912, -0.34353], [0.12580, -0.33677], [0.12267, -0.32992],
+    [0.11983, -0.32295], [0.11712, -0.31592], [0.11451, -0.30885], [0.11197, -0.30176],
+    [0.10949, -0.29465], [0.10704, -0.28752], [0.10463, -0.28039], [0.10224, -0.27324],
+    [0.09988, -0.26609], [0.09755, -0.25893], [0.09522, -0.25176], [0.09292, -0.24459],
+    [0.09064, -0.23741], [0.08836, -0.23023], [0.08610, -0.22305], [0.08384, -0.21586],
+    [0.08160, -0.20867], [0.07937, -0.20147], [0.07715, -0.19428], [0.08008, -0.19089],
+    [0.08762, -0.19089], [0.09515, -0.19089], [0.10268, -0.19089], [0.11022, -0.19089],
+    [0.11775, -0.19089], [0.12528, -0.19089], [0.13281, -0.19089], [0.14035, -0.19089],
+];
+
+// ====================
+// SHARED GAIN SLIDER HELPERS (per-vector length multiplier, used by
+// FourierModel and Fourier2DModel vector cards)
+// ====================
+
+const GAIN_MAX = 2.0;
+const GAIN_SNAP = 0.04;
+
+function applyGains(model) {
+  for (const vec of model.vectors) {
+    vec.baseLength = vec.length;
+    const gain = (model.gains[vec.harmonic] !== undefined) ? model.gains[vec.harmonic] : 1.0;
+    vec.gain = gain;
+    vec.length = vec.baseLength * gain;
+  }
+}
+
+function setVectorGain(model, index, gain) {
+  gain = Math.max(0.0, Math.min(GAIN_MAX, gain));
+  if (Math.abs(gain - 1.0) < GAIN_SNAP) gain = 1.0;
+  const vec = model.vectors[index];
+  vec.gain = gain;
+  vec.length = vec.baseLength * gain;
+  model.gains[vec.harmonic] = gain;
+}
+
+function getGainSliderTrack(cardX, cardY, cardWidth, cardHeight) {
+  const left = cardX + 20;
+  const width = cardWidth - 80;
+  const y = cardY + cardHeight - 18;
+  return [left, y, width];
+}
+
+function drawGainSlider(vec, cardX, cardY, cardWidth, cardHeight) {
+  const [left, y, width] = getGainSliderTrack(cardX, cardY, cardWidth, cardHeight);
+  const gain = (vec.gain !== undefined) ? vec.gain : 1.0;
+
+  drawLine(left, y, left + width, y, { fill: 'gray', lineWidth: 4 });
+  drawLine(left + width / 2, y - 6, left + width / 2, y + 6, { fill: 'white', lineWidth: 1 });
+
+  const knobX = left + (gain / GAIN_MAX) * width;
+  drawCircle(knobX, y, 6, { fill: vec.color, border: 'white', borderWidth: 1 });
+
+  const labelColor = gain === 1.0 ? 'white' : 'yellow';
+  drawLabel(`${rounded(gain * 100)}%`, left + width + 30, y,
+    { fill: labelColor, size: 11, bold: true });
+}
+
+function getCardTop(model, index) {
+  return (model.vectorListTop + 10 - model.scrollOffset +
+    index * (model.vectorCardHeight + model.vectorCardSpacing));
+}
+
+function getGainSliderAtPoint(model, mouseX, mouseY) {
+  if (!model.isPointInVectorList(mouseX, mouseY)) return null;
+  const cardX = model.vectorListLeft + 10;
+  const cardWidth = model.vectorListWidth - 20;
+  for (let i = 0; i < model.vectors.length; i++) {
+    const [left, y, width] = getGainSliderTrack(cardX, getCardTop(model, i), cardWidth, model.vectorCardHeight);
+    if (left - 8 <= mouseX && mouseX <= left + width + 8 && Math.abs(mouseY - y) <= 9) {
+      return i;
+    }
+  }
+  return null;
+}
+
+function updateGainFromMouse(model, mouseX) {
+  const i = model.activeGainSlider;
+  if (i === null || i === undefined || i >= model.vectors.length) return;
+  const [left, , width] = getGainSliderTrack(model.vectorListLeft + 10, 0,
+    model.vectorListWidth - 20, model.vectorCardHeight);
+  const ratio = Math.max(0.0, Math.min(1.0, (mouseX - left) / width));
+  model.setVectorGain(i, ratio * GAIN_MAX);
+}
+
+// ====================
+// MODEL: Fourier2DModel (2D shapes: triangle, square, italic f, drawing)
+// ====================
+
+class Fourier2DModel {
+  constructor(width, height, numTerms = 9, shapeType = 'triangle', samples = null) {
+    this.width = width;
+    this.height = height;
+    this.numTerms = numTerms;
+    this.customSamples = samples;
+    this.gains = {};
+    this.activeGainSlider = null;
+    this.maxTerms = 100;
+    this.shapeType = shapeType;
+
+    this.dividerX = width * (1 / 3);
+
+    this.vectorAreaLeft = this.dividerX + 40;
+    this.vectorAreaTop = 170;
+    this.vectorAreaWidth = width - this.vectorAreaLeft - 40;
+    this.vectorAreaHeight = height - 270;
+
+    this.areaCenterX = this.vectorAreaLeft + this.vectorAreaWidth / 2;
+    this.areaCenterY = this.vectorAreaTop + this.vectorAreaHeight / 2;
+    this.vectorCenterX = this.areaCenterX;
+    this.vectorCenterY = this.areaCenterY;
+
+    this.baseAngularVelocity = -0.05;
+    this.isRotating = false;
+    this.timeCounter = 0;
+
+    this.vectors = [];
+    this.trailData = [];
+    this.maxTrailLength = 800;
+
+    this.buttonWidth = 100;
+    this.buttonHeight = 40;
+    this.buttonSpacing = 10;
+
+    this.infoButtonRadius = 20;
+    this.infoButtonX = 70;
+    this.infoButtonY = 26;
+
+    this.startStopButtonX = this.infoButtonX + this.infoButtonRadius + 20;
+    this.startStopButtonY = 20;
+    this.restartButtonX = this.startStopButtonX + this.buttonWidth + this.buttonSpacing;
+    this.restartButtonY = 20;
+
+    this.numTermsSliderWidth = Math.min(300, this.vectorAreaWidth * 0.5);
+    this.numTermsSliderLeft = this.areaCenterX - this.numTermsSliderWidth / 2;
+    this.numTermsSliderTop = this.vectorAreaTop - 25;
+    this.isDraggingNumTermsSlider = false;
+
+    this.vectorsPanelHeight = 76;
+    this.vectorsPanelWidth = this.numTermsSliderWidth + 80;
+    this.vectorsPanelTop = this.vectorAreaTop - 5 - this.vectorsPanelHeight;
+    this.vectorsPanelLeft = this.areaCenterX - this.vectorsPanelWidth / 2;
+
+    this.showInfoPopup = false;
+    this.highestHarmonicUsed = 0;
+
+    this.vectorListLeft = 20;
+    this.vectorListTop = 95;
+    this.vectorListWidth = this.dividerX - 40;
+    this.vectorListHeight = height - this.vectorListTop - 20;
+    this.vectorCardHeight = 150;
+    this.vectorCardSpacing = 15;
+    this.scrollOffset = 0;
+    this.maxScrollOffset = 0;
+    this.isDraggingList = false;
+    this.dragStartMouseY = 0;
+    this.dragStartScrollOffset = 0;
+
+    this.symmetryOrder = 1;
+    this.targetPoints = [];
+    this.centerOffsetUnscaled = cx(0, 0);
+    this.displayScale = 1;
+
+    this.generateVectors();
+  }
+
+  generateVectors() {
+    this.vectors = [];
+    this.centerOffsetUnscaled = cx(0, 0);
+    this.targetPoints = [];
+
+    if (this.shapeType === 'triangle') {
+      this.symmetryOrder = 3;
+      this.targetPoints = this.getTriangleVertices();
+      this.generatePolygonVectorsComplex(this.targetPoints);
+    } else if (this.shapeType === 'square') {
+      this.symmetryOrder = 4;
+      this.targetPoints = this.getSquareVertices();
+      this.generatePolygonVectorsComplex(this.targetPoints);
+    } else if (this.shapeType === 'f') {
+      this.symmetryOrder = 1;
+      this.targetPoints = this.getItalicFSamples();
+      this.generateVectorsFromSamples(this.targetPoints);
+    } else if (this.shapeType === 'drawing' && this.customSamples) {
+      this.symmetryOrder = 1;
+      this.targetPoints = this.customSamples;
+      this.generateVectorsFromSamples(this.targetPoints);
+    } else {
+      this.symmetryOrder = 1;
+      this.numSides = 0;
+      this.highestHarmonicUsed = 0;
+    }
+
+    this.scaleVectors();
+    applyGains(this);
+  }
+
+  setVectorGain(index, gain) { setVectorGain(this, index, gain); }
+
+  getTriangleVertices() {
+    const sideLength = 1.0;
+    const height = sideLength * Math.sqrt(3) / 2;
+    return [
+      cx(height / 2, 0),
+      cx(-height / 2, sideLength / 2),
+      cx(-height / 2, -sideLength / 2),
+    ];
+  }
+
+  getSquareVertices() {
+    const R = 1.0;
+    return [cx(R, 0), cx(0, R), cx(-R, 0), cx(0, -R)];
+  }
+
+  getItalicFSamples() {
+    return ITALIC_F_POINTS.map(([x, y]) => cx(x, y));
+  }
+
+  generateVectorsFromSamples(samples) {
+    const N = samples.length;
+    this.numSides = N;
+
+    this.centerOffsetUnscaled = cScale(cSum(samples), 1 / N);
+
+    let collected = 0, i = 0;
+    const safetyLimit = this.numTerms * 2 + 8;
+    while (collected < this.numTerms && i < safetyLimit) {
+      i += 1;
+      let n;
+      if (i % 2 === 1) n = Math.floor((i + 1) / 2);
+      else n = -Math.floor(i / 2);
+
+      let c_n = cx(0, 0);
+      for (let k = 0; k < N; k++) {
+        const theta = -2 * Math.PI * n * k / N;
+        c_n = cAdd(c_n, cMul(samples[k], cExpI(theta)));
+      }
+      c_n = cScale(c_n, 1 / N);
+
+      const magnitude = cAbs(c_n);
+      if (magnitude < 1e-9) continue;
+
+      const phase = cPhase(c_n);
+      const color = this.getColorForIndex(collected, this.numTerms);
+      this.vectors.push({
+        angle: phase, length: magnitude,
+        angularVelocity: this.baseAngularVelocity * n,
+        harmonic: n, color, coefficient: c_n,
+      });
+      collected += 1;
+    }
+
+    // Route B (DFT) has no rotational-symmetry cancellation to make
+    // harmonics vanish in pairs the way a regular polygon's does, so every
+    // collected vector is a distinct term - "Number of Terms" here is just
+    // however many vectors were collected, not the highest |n| reached
+    // (which would double-count +n and -n as one).
+    this.highestHarmonicUsed = this.vectors.length;
+  }
+
+  generatePolygonVectorsComplex(vertices) {
+    const numSides = vertices.length;
+    const T = 2 * Math.PI;
+    const segmentTime = T / numSides;
+
+    this.centerOffsetUnscaled = cScale(cSum(vertices), 1 / numSides);
+
+    let collected = 0, i = 0;
+    const safetyLimit = this.numTerms * 20 * numSides + 50;
+    while (collected < this.numTerms && i < safetyLimit) {
+      i += 1;
+      let n;
+      if (i % 2 === 1) n = Math.floor((i + 1) / 2);
+      else n = -Math.floor(i / 2);
+
+      const omega = n;
+
+      let total = cx(0, 0);
+      for (let side = 0; side < numSides; side++) {
+        const zStart = vertices[side];
+        const zEnd = vertices[(side + 1) % numSides];
+        const t1 = side * segmentTime;
+        const t2 = t1 + segmentTime;
+        total = cAdd(total, this.integrateComplexLinear(t1, t2, zStart, zEnd, omega));
+      }
+
+      const c_n = cScale(total, 1 / T);
+      const magnitude = cAbs(c_n);
+      if (magnitude < 1e-9) continue;
+
+      const phase = cPhase(c_n);
+      const color = this.getColorForIndex(collected, this.numTerms);
+
+      this.vectors.push({
+        angle: phase, length: magnitude,
+        angularVelocity: this.baseAngularVelocity * n,
+        harmonic: n, color, coefficient: c_n,
+      });
+      collected += 1;
+    }
+
+    this.highestHarmonicUsed = this.vectors.length
+      ? Math.abs(this.vectors[this.vectors.length - 1].harmonic) : 0;
+  }
+
+  integrateComplexLinear(t1, t2, z1, z2, omega) {
+    const dt = t2 - t1;
+    const slope = cScale(cSub(z2, z1), 1 / dt);
+    const intercept = cSub(z1, cScale(slope, t1));
+
+    if (Math.abs(omega) < 1e-10) {
+      return cAdd(cScale(intercept, dt), cScale(slope, (t2 ** 2 - t1 ** 2) / 2));
+    }
+
+    const expT1 = cExpI(-omega * t1);
+    const expT2 = cExpI(-omega * t2);
+
+    const negIOmega = cx(0, -omega);
+    const term1 = cMul(cDiv(intercept, negIOmega), cSub(expT2, expT1));
+
+    const iOmegaT2 = cx(0, omega * t2);
+    const iOmegaT1 = cx(0, omega * t1);
+    const part = cSub(
+      cAdd(cMul(iOmegaT2, expT2), expT2),
+      cAdd(cMul(iOmegaT1, expT1), expT1)
+    );
+    const term2 = cMul(cScale(slope, 1 / (omega ** 2)), part);
+
+    return cAdd(term1, term2);
+  }
+
+  scaleVectors() {
+    if (this.vectors.length === 0) {
+      this.vectorCenterX = this.areaCenterX;
+      this.vectorCenterY = this.areaCenterY;
+      this.displayScale = 1;
+      return;
+    }
+
+    const halfDim = Math.min(this.vectorAreaWidth, this.vectorAreaHeight) / 2;
+
+    let scale;
+    if (this.targetPoints.length) {
+      const targetExtent = Math.max(...this.targetPoints.map(p => cAbs(p)));
+      scale = targetExtent > 0 ? halfDim * 0.9 / targetExtent : 1;
+    } else {
+      const maxReach = this.vectors.reduce((s, v) => s + Math.abs(v.length), 0);
+      const offsetMag = cAbs(this.centerOffsetUnscaled);
+      const totalUnscaled = offsetMag + maxReach;
+      scale = totalUnscaled > 0 ? halfDim * 0.95 / totalUnscaled : 1;
+    }
+    for (const v of this.vectors) v.length *= scale;
+
+    const offset = this.centerOffsetUnscaled;
+    this.vectorCenterX = this.areaCenterX + offset.re * scale;
+    this.vectorCenterY = this.areaCenterY + offset.im * scale;
+    this.displayScale = scale;
+  }
+
+  getTargetOutlineScreen() {
+    const coords = [];
+    for (const p of this.targetPoints) {
+      coords.push(this.areaCenterX + p.re * this.displayScale);
+      coords.push(this.areaCenterY + p.im * this.displayScale);
+    }
+    return coords;
+  }
+
+  getColorForIndex(index, totalTerms) {
+    if (totalTerms === 1) return rgb(72, 209, 204);
+    const ratio = index / Math.max(1, totalTerms - 1);
+    const r = Math.trunc(72 + ratio * (255 - 72));
+    const g = Math.trunc(209 + ratio * (255 - 209));
+    const b = Math.trunc(204 + ratio * (255 - 204));
+    return rgb(r, g, b);
+  }
+
+  update() {
+    if (this.isRotating) {
+      for (const vec of this.vectors) {
+        vec.angle += vec.angularVelocity;
+        if (vec.angle <= -2 * Math.PI) vec.angle += 2 * Math.PI;
+        else if (vec.angle >= 2 * Math.PI) vec.angle -= 2 * Math.PI;
+      }
+
+      const [outputX, outputY] = this.getEndpoint();
+      this.trailData.push([outputX, outputY]);
+      if (this.trailData.length > this.maxTrailLength) this.trailData.shift();
+
+      this.timeCounter += 1;
+    }
+  }
+
+  getEndpoint() {
+    let x = this.vectorCenterX, y = this.vectorCenterY;
+    for (const vec of this.vectors) {
+      x += vec.length * Math.cos(vec.angle);
+      y += vec.length * Math.sin(vec.angle);
+    }
+    return [x, y];
+  }
+
+  getVectorChain() {
+    const chain = [];
+    let x = this.vectorCenterX, y = this.vectorCenterY;
+    for (const vec of this.vectors) {
+      const endX = x + vec.length * Math.cos(vec.angle);
+      const endY = y + vec.length * Math.sin(vec.angle);
+      chain.push([x, y, endX, endY, vec.color]);
+      x = endX; y = endY;
+    }
+    return chain;
+  }
+
+  setNumTerms(newNumTerms) {
+    this.numTerms = Math.trunc(rounded(newNumTerms));
+    this.generateVectors();
+    this.trailData = [];
+  }
+
+  toggleRotation() { this.isRotating = !this.isRotating; }
+
+  restart() {
+    this.gains = {};
+    this.generateVectors();
+    this.trailData = [];
+    this.timeCounter = 0;
+  }
+
+  isPointInNumTermsSlider(x, y) {
+    return (this.numTermsSliderLeft <= x && x <= this.numTermsSliderLeft + this.numTermsSliderWidth &&
+      this.numTermsSliderTop - 10 <= y && y <= this.numTermsSliderTop + 10);
+  }
+
+  isPointInVectorsPanel(x, y) {
+    return (this.vectorsPanelLeft <= x && x <= this.vectorsPanelLeft + this.vectorsPanelWidth &&
+      this.vectorsPanelTop <= y && y <= this.vectorsPanelTop + this.vectorsPanelHeight);
+  }
+
+  isPointInInfoButton(x, y) {
+    const distance = Math.hypot(x - this.infoButtonX, y - this.infoButtonY);
+    return distance <= this.infoButtonRadius;
+  }
+
+  isPointInStartStopButton(x, y) {
+    return (this.startStopButtonX <= x && x <= this.startStopButtonX + this.buttonWidth &&
+      this.startStopButtonY <= y && y <= this.startStopButtonY + this.buttonHeight);
+  }
+
+  isPointInRestartButton(x, y) {
+    return (this.restartButtonX <= x && x <= this.restartButtonX + this.buttonWidth &&
+      this.restartButtonY <= y && y <= this.restartButtonY + this.buttonHeight);
+  }
+
+  updateMaxScroll() {
+    const numVectors = this.vectors.length;
+    const totalContentHeight = numVectors * this.vectorCardHeight + Math.max(0, numVectors - 1) * this.vectorCardSpacing;
+    this.maxScrollOffset = Math.max(0, totalContentHeight - this.vectorListHeight);
+    this.scrollOffset = Math.max(0, Math.min(this.scrollOffset, this.maxScrollOffset));
+  }
+
+  setScroll(value) {
+    this.scrollOffset = Math.max(0, Math.min(value, this.maxScrollOffset));
+  }
+
+  isPointInVectorList(x, y) {
+    return (this.vectorListLeft <= x && x <= this.vectorListLeft + this.vectorListWidth &&
+      this.vectorListTop <= y && y <= this.vectorListTop + this.vectorListHeight);
+  }
+}
+
+// ====================
+// MODEL: DecodeDrawingModel ("Decode your Drawings" page)
+// ====================
+
+class DecodeDrawingModel {
+  constructor(width, height) {
+    this.width = width;
+    this.height = height;
+
+    this.buttonWidth = 100;
+    this.buttonHeight = 40;
+    this.buttonSpacing = 10;
+
+    this.infoButtonRadius = 20;
+    this.infoButtonX = 70;
+    this.infoButtonY = 26;
+
+    this.startStopButtonX = this.infoButtonX + this.infoButtonRadius + 20;
+    this.startStopButtonY = 20;
+    this.restartButtonX = this.startStopButtonX + this.buttonWidth + this.buttonSpacing;
+    this.restartButtonY = 20;
+
+    this.titleY = 85;
+
+    this.boardLeft = 40;
+    this.boardTop = this.titleY + 25;
+    this.boardWidth = width - 80;
+    this.boardHeight = height - this.boardTop - 40;
+
+    this.isCapturingDrawing = false;
+    this.drawnPoints = [];
+    this.hasLeftStartArea = false;
+    this.startX = null;
+    this.startY = null;
+    this.leaveRadius = 25;
+    this.returnRadius = 12;
+
+    this.stabilizerRadius = 15;
+    this.penX = null;
+    this.penY = null;
+    this.cursorX = null;
+    this.cursorY = null;
+  }
+
+  isPointInBoard(x, y) {
+    return (this.boardLeft <= x && x <= this.boardLeft + this.boardWidth &&
+      this.boardTop <= y && y <= this.boardTop + this.boardHeight);
+  }
+
+  startCapturing() {
+    this.isCapturingDrawing = true;
+    this.drawnPoints = [];
+    this.hasLeftStartArea = false;
+    this.startX = null;
+    this.startY = null;
+    this.penX = null;
+    this.penY = null;
+    this.cursorX = null;
+    this.cursorY = null;
+  }
+
+  addTracePoint(x, y) {
+    if (!this.isCapturingDrawing || !this.isPointInBoard(x, y)) return;
+
+    this.cursorX = x; this.cursorY = y;
+
+    if (this.startX === null) {
+      this.penX = x; this.penY = y;
+      this.drawnPoints.push([x, y]);
+      this.startX = x; this.startY = y;
+      return;
+    }
+
+    const dx = x - this.penX, dy = y - this.penY;
+    const stringLen = Math.hypot(dx, dy);
+    if (stringLen <= this.stabilizerRadius) return;
+    const pull = (stringLen - this.stabilizerRadius) / stringLen;
+    this.penX += dx * pull;
+    this.penY += dy * pull;
+    x = this.penX; y = this.penY;
+
+    const [prevX, prevY] = this.drawnPoints[this.drawnPoints.length - 1];
+    this.drawnPoints.push([x, y]);
+
+    if (!this.hasLeftStartArea) {
+      const dist = Math.hypot(x - this.startX, y - this.startY);
+      if (dist > this.leaveRadius) this.hasLeftStartArea = true;
+      return;
+    }
+
+    const segX = x - prevX, segY = y - prevY;
+    const segLenSq = segX * segX + segY * segY;
+    if (segLenSq === 0) return;
+    let t = ((this.startX - prevX) * segX + (this.startY - prevY) * segY) / segLenSq;
+    t = Math.max(0.0, Math.min(1.0, t));
+    const closestX = prevX + t * segX;
+    const closestY = prevY + t * segY;
+    const closestDist = Math.hypot(closestX - this.startX, closestY - this.startY);
+
+    if (closestDist <= this.returnRadius && t < 1) {
+      this.drawnPoints[this.drawnPoints.length - 1] = [this.startX, this.startY];
+      this.isCapturingDrawing = false;
+    }
+  }
+
+  hasClosedShape() {
+    if (this.isCapturingDrawing || this.drawnPoints.length < 3) return false;
+    const first = this.drawnPoints[0], last = this.drawnPoints[this.drawnPoints.length - 1];
+    return first[0] === last[0] && first[1] === last[1];
+  }
+
+  getFourierSamples(numSamples = 400) {
+    const pts = this.drawnPoints.slice(0, -1); // last duplicates the first
+
+    const cum = [0.0];
+    for (let i = 1; i < pts.length; i++) {
+      cum.push(cum[cum.length - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    }
+    const perimeter = cum[cum.length - 1] + Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]);
+
+    const resampled = [];
+    let seg = 0;
+    for (let k = 0; k < numSamples; k++) {
+      const target = perimeter * k / numSamples;
+      while (seg < cum.length - 1 && cum[seg + 1] < target) seg += 1;
+      const p = pts[seg];
+      const q = pts[(seg + 1) % pts.length];
+      const segLen = (seg + 1 < cum.length ? cum[seg + 1] : perimeter) - cum[seg];
+      const frac = segLen ? (target - cum[seg]) / segLen : 0.0;
+      resampled.push([p[0] + (q[0] - p[0]) * frac, p[1] + (q[1] - p[1]) * frac]);
+    }
+
+    const xs = resampled.map(p => p[0]);
+    const ys = resampled.map(p => p[1]);
+    const cxv = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const cyv = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) || 1.0;
+    return resampled.map(([x, y]) => cx((x - cxv) / size, (y - cyv) / size));
+  }
+
+  restart() {
+    this.isCapturingDrawing = false;
+    this.drawnPoints = [];
+    this.hasLeftStartArea = false;
+    this.startX = null;
+    this.startY = null;
+    this.penX = null;
+    this.penY = null;
+    this.cursorX = null;
+    this.cursorY = null;
+  }
+
+  isPointInInfoButton(x, y) {
+    const distance = Math.hypot(x - this.infoButtonX, y - this.infoButtonY);
+    return distance <= this.infoButtonRadius;
+  }
+
+  isPointInStartStopButton(x, y) {
+    return (this.startStopButtonX <= x && x <= this.startStopButtonX + this.buttonWidth &&
+      this.startStopButtonY <= y && y <= this.startStopButtonY + this.buttonHeight);
+  }
+
+  isPointInRestartButton(x, y) {
+    return (this.restartButtonX <= x && x <= this.restartButtonX + this.buttonWidth &&
+      this.restartButtonY <= y && y <= this.restartButtonY + this.buttonHeight);
+  }
+}
+
+// ====================
+// MODEL: FourierModel (1-D square / triangle / sawtooth wave)
+// ====================
+
+class FourierModel {
+  constructor(width, height, numTerms, waveType) {
+    this.width = width;
+    this.height = height;
+    this.numTerms = numTerms;
+    this.maxTerms = 25;
+    this.waveType = waveType;
+
+    this.dividerX = width * 0.4;
+
+    this.graphLeft = this.dividerX + 60;
+    this.graphRight = width - 40;
+    this.graphTop = 80;
+    this.graphBottom = height * 0.55;
+    this.graphWidth = this.graphRight - this.graphLeft;
+    this.graphHeight = this.graphBottom - this.graphTop;
+    this.graphCenterY = (this.graphTop + this.graphBottom) / 2;
+
+    this.centerX = this.dividerX / 2;
+    this.centerY = this.graphCenterY;
+
+    this.baseAngularVelocity = -0.02;
+
+    this.isRotating = false;
+
+    this.bottomSectionTop = height * 0.6;
+    this.bottomLeftWidth = this.dividerX;
+    this.bottomLeftHeight = height - this.bottomSectionTop - 20;
+
+    this.vectorListLeft = 20;
+    this.vectorListTop = this.bottomSectionTop + 40;
+    this.vectorListWidth = this.bottomLeftWidth - 40;
+    this.vectorListHeight = this.bottomLeftHeight - 60;
+
+    this.vectorCardHeight = 150;
+    this.vectorCardSpacing = 15;
+
+    this.numTermsSliderLeft = this.graphLeft + 20;
+    this.numTermsSliderTop = this.graphBottom + 25;
+    this.numTermsSliderWidth = this.graphWidth - 40;
+    this.isDraggingNumTermsSlider = false;
+
+    this.scrollOffset = 0;
+    this.maxScrollOffset = 0;
+    this.isDraggingList = false;
+    this.dragStartMouseY = 0;
+    this.dragStartScrollOffset = 0;
+
+    this.waveData = [];
+    this.trailData = [];
+    this.maxTrailLength = 300;
+    this.trailSkipCounter = 0;
+    this.timeCounter = 0;
+
+    this.buttonWidth = 100;
+    this.buttonHeight = 40;
+    this.buttonSpacing = 10;
+
+    this.infoButtonRadius = 20;
+    this.infoButtonX = 70;
+    this.infoButtonY = 26;
+
+    this.startStopButtonX = this.infoButtonX + this.infoButtonRadius + 20;
+    this.startStopButtonY = 20;
+    this.restartButtonX = this.startStopButtonX + this.buttonWidth + this.buttonSpacing;
+    this.restartButtonY = 20;
+
+    this.gains = {};
+    this.activeGainSlider = null;
+
+    this.vectors = [];
+    this.generateVectors();
+
+    this.graphYScale = this.vectors.reduce((s, v) => s + v.length, 0);
+  }
+
+  getColorForIndex(index, totalTerms) {
+    if (totalTerms === 1) return rgb(72, 209, 204);
+    const ratio = index / (totalTerms - 1);
+    const r = Math.trunc(72 + ratio * (255 - 72));
+    const g = Math.trunc(209 + ratio * (255 - 209));
+    const b = Math.trunc(204 + ratio * (255 - 204));
+    return rgb(r, g, b);
+  }
+
+  getFourierSereis() {
+    if (this.waveType === 'square') return "f(t) = (4/\u03c0) \u00d7 [sin(\u03c9t) + (1/3)sin(3\u03c9t) + (1/5)sin(5\u03c9t) + ...]";
+    if (this.waveType === 'triangle') return "f(t) = (8/\u03c0\u00b2) \u00d7 [sin(\u03c9t) \u2212 (1/9)sin(3\u03c9t) + (1/25)sin(5\u03c9t) \u2212 (1/49)sin(7\u03c9t) + ...]";
+    if (this.waveType === 'sawtooth') return "f(t) = (2/\u03c0) \u00d7 [sin(\u03c9t) \u2212 (1/2)sin(2\u03c9t) + (1/3)sin(3\u03c9t) \u2212 (1/4)sin(4\u03c9t) + ...]";
+    return '';
+  }
+
+  generateVectors() {
+    this.vectors = [];
+    const coefficients = [];
+
+    if (this.waveType === 'square') {
+      for (let i = 0; i < this.numTerms; i++) {
+        const n = 2 * i + 1;
+        const coeff = (4 / Math.PI) * (1 / n);
+        coefficients.push([coeff, n]);
+      }
+    } else if (this.waveType === 'triangle') {
+      for (let i = 0; i < this.numTerms; i++) {
+        const n = 2 * i + 1;
+        const k = i;
+        const sign = (-1) ** k;
+        const coeff = (8 / (Math.PI ** 2)) * (sign / (n ** 2));
+        coefficients.push([coeff, n]);
+      }
+    } else if (this.waveType === 'sawtooth') {
+      for (let i = 0; i < this.numTerms; i++) {
+        const n = i + 1;
+        const sign = (-1) ** n;
+        const coeff = (-2 / Math.PI) * (sign / n);
+        coefficients.push([coeff, n]);
+      }
+    }
+
+    const maxPossibleReach = coefficients.reduce((s, c) => s + Math.abs(c[0]), 0);
+    const desiredMaxReach = (this.graphHeight / 2) * 0.7;
+    const scaleFactor = desiredMaxReach / maxPossibleReach;
+
+    coefficients.forEach(([coeff, n], i) => {
+      const amplitude = coeff * scaleFactor;
+      const angularVel = this.baseAngularVelocity * n;
+      const startAngle = amplitude >= 0 ? 0 : Math.PI;
+
+      this.vectors.push({
+        angle: startAngle,
+        startAngle,
+        length: Math.abs(amplitude),
+        angularVelocity: angularVel,
+        harmonic: n,
+        color: this.getColorForIndex(i, this.numTerms),
+        coefficient: coeff,
+      });
+    });
+
+    applyGains(this);
+
+    this.graphYScale = this.vectors.reduce((s, v) => s + v.length, 0);
+  }
+
+  setVectorGain(index, gain) { setVectorGain(this, index, gain); }
+
+  setNumTerms(newNumTerms) {
+    this.numTerms = Math.max(1, Math.min(this.maxTerms, Math.trunc(newNumTerms)));
+    this.generateVectors();
+    this.trailData = [];
+    this.waveData = [];
+    const [finalX, finalY] = this.getFinalEndpoint();
+    this.waveData = [finalY];
+    this.trailData = [[finalX, finalY]];
+  }
+
+  update() {
+    if (!this.isRotating) return;
+
+    for (const vec of this.vectors) {
+      vec.angle += vec.angularVelocity;
+      if (vec.angle <= -2 * Math.PI) vec.angle += 2 * Math.PI;
+    }
+
+    const [finalX, finalY] = this.getFinalEndpoint();
+
+    this.trailSkipCounter += 1;
+    if (this.trailSkipCounter >= 2) {
+      this.trailSkipCounter = 0;
+
+      this.trailData.push([finalX, finalY]);
+      if (this.trailData.length > this.maxTrailLength) this.trailData.shift();
+
+      this.waveData.push(finalY);
+      const maxDataPoints = Math.trunc(this.graphWidth / 2);
+      if (this.waveData.length > maxDataPoints) this.waveData.shift();
+    }
+
+    this.timeCounter += 1;
+  }
+
+  getFinalEndpoint() {
+    let x = this.centerX, y = this.centerY;
+    for (const vec of this.vectors) {
+      x += vec.length * Math.cos(vec.angle);
+      y += vec.length * Math.sin(vec.angle);
+    }
+    return [x, y];
+  }
+
+  getVectorChain() {
+    const chain = [];
+    let x = this.centerX, y = this.centerY;
+    for (const vec of this.vectors) {
+      const endX = x + vec.length * Math.cos(vec.angle);
+      const endY = y + vec.length * Math.sin(vec.angle);
+      chain.push([x, y, endX, endY]);
+      x = endX; y = endY;
+    }
+    return chain;
+  }
+
+  toggleRotation() { this.isRotating = !this.isRotating; }
+
+  restart() {
+    this.gains = {};
+    for (const vec of this.vectors) {
+      vec.gain = 1.0;
+      vec.length = vec.baseLength;
+      vec.angle = vec.startAngle;
+    }
+    this.waveData = [];
+    this.trailData = [];
+    this.timeCounter = 0;
+    const [finalX, finalY] = this.getFinalEndpoint();
+    this.waveData = [finalY];
+    this.trailData = [[finalX, finalY]];
+  }
+
+  updateMaxScroll() {
+    const totalContentHeight = this.vectors.length * this.vectorCardHeight + (this.vectors.length - 1) * this.vectorCardSpacing;
+    this.maxScrollOffset = Math.max(0, totalContentHeight - this.vectorListHeight);
+  }
+
+  scroll(dy) {
+    this.scrollOffset += dy;
+    this.scrollOffset = Math.max(0, Math.min(this.scrollOffset, this.maxScrollOffset));
+  }
+
+  setScroll(value) {
+    this.scrollOffset = Math.max(0, Math.min(value, this.maxScrollOffset));
+  }
+
+  isPointInVectorList(x, y) {
+    return (this.vectorListLeft <= x && x <= this.vectorListLeft + this.vectorListWidth &&
+      this.vectorListTop <= y && y <= this.vectorListTop + this.vectorListHeight);
+  }
+
+  isPointInInfoButton(x, y) {
+    const distance = Math.hypot(x - this.infoButtonX, y - this.infoButtonY);
+    return distance <= this.infoButtonRadius;
+  }
+
+  isPointInNumTermsSlider(x, y) {
+    return (this.numTermsSliderLeft <= x && x <= this.numTermsSliderLeft + this.numTermsSliderWidth &&
+      this.numTermsSliderTop - 10 <= y && y <= this.numTermsSliderTop + 10);
+  }
+
+  isPointInStartStopButton(x, y) {
+    return (this.startStopButtonX <= x && x <= this.startStopButtonX + this.buttonWidth &&
+      this.startStopButtonY <= y && y <= this.startStopButtonY + this.buttonHeight);
+  }
+
+  isPointInRestartButton(x, y) {
+    return (this.restartButtonX <= x && x <= this.restartButtonX + this.buttonWidth &&
+      this.restartButtonY <= y && y <= this.restartButtonY + this.buttonHeight);
+  }
+}
+
+// ====================
+// MODEL: Model (the "Play with Vectors" page)
+// ====================
+
+class Model {
+  constructor(width, height) {
+    this.width = width;
+    this.height = height;
+
+    this.dividerX = width * 0.4;
+
+    this.graphLeft = this.dividerX + 60;
+    this.graphRight = width - 40;
+    this.graphTop = 80;
+    this.graphBottom = height * 0.55;
+    this.graphWidth = this.graphRight - this.graphLeft;
+    this.graphHeight = this.graphBottom - this.graphTop;
+    this.graphCenterY = (this.graphTop + this.graphBottom) / 2;
+
+    this.centerX = this.dividerX / 2;
+    this.centerY = this.graphCenterY;
+
+    this.setStartingVectors();
+
+    this.bottomSectionTop = height * 0.6;
+    this.bottomLeftWidth = this.dividerX;
+    this.bottomLeftHeight = height - this.bottomSectionTop - 20;
+
+    this.vectorListLeft = 20;
+    this.vectorListTop = this.bottomSectionTop + 40;
+    this.vectorListWidth = this.bottomLeftWidth - 40;
+    this.vectorListHeight = this.bottomLeftHeight - 100;
+
+    this.vectorCardHeight = 200;
+    this.vectorCardSpacing = 20;
+
+    this.addButtonWidth = this.vectorListWidth - 20;
+    this.addButtonHeight = 40;
+    this.addButtonX = this.vectorListLeft + 10;
+    this.addButtonY = this.vectorListTop + this.vectorListHeight + 10;
+
+    this.activeSliderId = null;
+    this.sliderDragStartX = 0;
+
+    this.scrollOffset = 0;
+    this.maxScrollOffset = 0;
+    this.isDraggingList = false;
+    this.dragStartMouseY = 0;
+    this.dragStartScrollOffset = 0;
+
+    this.waveData = [];
+    this.timeCounter = 0;
+
+    this.trailData = [];
+    this.maxTrailLength = 300;
+    this.trailSkipCounter = 0;
+
+    this.isRotating = false;
+
+    this.buttonWidth = 80;
+    this.buttonHeight = 30;
+    this.buttonSpacing = 10;
+
+    this.infoButtonRadius = 20;
+    this.infoButtonX = 85;
+    this.infoButtonY = 30;
+
+    this.startStopButtonX = this.infoButtonX + this.infoButtonRadius + 20;
+    this.startStopButtonY = 15;
+    this.restartButtonX = this.startStopButtonX + this.buttonWidth + this.buttonSpacing;
+    this.restartButtonY = 15;
+  }
+
+  updateGraphScale() {
+    this.graphYScale = this.vectors.reduce((s, v) => s + v.length, 0);
+  }
+
+  addVector() {
+    const maxVectorReach = this.graphHeight / 2 * 0.8;
+    const newVector = {
+      angle: 0,
+      length: maxVectorReach * 0.25,
+      angularVelocity: -0.025,
+      color: 'white',
+      name: `Vector ${this.nextVectorNumber}`,
+    };
+    this.vectors.push(newVector);
+    this.nextVectorNumber += 1;
+    this.recolorVectors();
+    this.updateGraphScale();
+    this.trailData = [];
+    this.waveData = [];
+    const [finalX, finalY] = this.getFinalEndpoint();
+    this.waveData = [finalY];
+    this.trailData = [[finalX, finalY]];
+  }
+
+  setStartingVectors() {
+    const maxVectorReach = this.graphHeight / 2 * 0.8;
+    this.vectors = [
+      { angle: 0, length: maxVectorReach * 0.67, angularVelocity: -0.02, color: 'white', name: 'Vector 1' },
+    ];
+    this.nextVectorNumber = 2;
+    this.recolorVectors();
+    this.updateGraphScale();
+  }
+
+  recolorVectors() {
+    const total = this.vectors.length;
+    this.vectors.forEach((vec, i) => {
+      if (total === 1) {
+        vec.color = rgb(72, 209, 204);
+        return;
+      }
+      const ratio = i / (total - 1);
+      const r = Math.trunc(72 + ratio * (255 - 72));
+      const g = Math.trunc(209 + ratio * (255 - 209));
+      const b = Math.trunc(204 + ratio * (255 - 204));
+      vec.color = rgb(r, g, b);
+    });
+  }
+
+  setVectorProperty(index, property, value) {
+    if (0 <= index && index < this.vectors.length) {
+      this.vectors[index][property] = value;
+      if (property === 'length') this.updateGraphScale();
+    }
+  }
+
+  isPointInAddButton(x, y) {
+    return (this.addButtonX <= x && x <= this.addButtonX + this.addButtonWidth &&
+      this.addButtonY <= y && y <= this.addButtonY + this.addButtonHeight);
+  }
+
+  update() {
+    if (this.isRotating) {
+      for (const vec of this.vectors) {
+        vec.angle += vec.angularVelocity;
+        if (vec.angle <= -2 * Math.PI) vec.angle += 2 * Math.PI;
+      }
+
+      const [finalX, finalY] = this.getFinalEndpoint();
+
+      this.trailSkipCounter += 1;
+      if (this.trailSkipCounter >= 2) {
+        this.trailSkipCounter = 0;
+
+        this.trailData.push([finalX, finalY]);
+        if (this.trailData.length > this.maxTrailLength) this.trailData.shift();
+
+        this.waveData.push(finalY);
+        const maxDataPoints = Math.trunc(this.graphWidth / 2);
+        if (this.waveData.length > maxDataPoints) this.waveData.shift();
+      }
+
+      this.timeCounter += 1;
+    }
+  }
+
+  toggleRotation() { this.isRotating = !this.isRotating; }
+
+  updateMaxScroll() {
+    const numVectors = this.vectors.length;
+    const totalContentHeight = numVectors * this.vectorCardHeight + (numVectors - 1) * this.vectorCardSpacing;
+    this.maxScrollOffset = Math.max(0, totalContentHeight - this.vectorListHeight);
+  }
+
+  scroll(dy) {
+    this.scrollOffset += dy;
+    this.scrollOffset = Math.max(0, Math.min(this.scrollOffset, this.maxScrollOffset));
+  }
+
+  setScroll(value) {
+    this.scrollOffset = Math.max(0, Math.min(value, this.maxScrollOffset));
+  }
+
+  isPointInVectorList(x, y) {
+    return (this.vectorListLeft <= x && x <= this.vectorListLeft + this.vectorListWidth &&
+      this.vectorListTop <= y && y <= this.vectorListTop + this.vectorListHeight);
+  }
+
+  restart() {
+    this.setStartingVectors();
+    this.scrollOffset = 0;
+    this.activeSliderId = null;
+    let [, finalY] = this.getFinalEndpoint();
+    this.waveData = [finalY];
+    this.timeCounter = 0;
+    const [finalX, finalY2] = this.getFinalEndpoint();
+    this.trailData = [[finalX, finalY2]];
+  }
+
+  isPointInInfoButton(x, y) {
+    const distance = Math.hypot(x - this.infoButtonX, y - this.infoButtonY);
+    return distance <= this.infoButtonRadius;
+  }
+
+  isPointInStartStopButton(x, y) {
+    return (this.startStopButtonX <= x && x <= this.startStopButtonX + this.buttonWidth &&
+      this.startStopButtonY <= y && y <= this.startStopButtonY + this.buttonHeight);
+  }
+
+  isPointInRestartButton(x, y) {
+    return (this.restartButtonX <= x && x <= this.restartButtonX + this.buttonWidth &&
+      this.restartButtonY <= y && y <= this.restartButtonY + this.buttonHeight);
+  }
+
+  getFinalEndpoint() {
+    let x = this.centerX, y = this.centerY;
+    for (const vec of this.vectors) {
+      x += vec.length * Math.cos(vec.angle);
+      y += vec.length * Math.sin(vec.angle);
+    }
+    return [x, y];
+  }
+
+  getVectorChain() {
+    const chain = [];
+    let x = this.centerX, y = this.centerY;
+    for (const vec of this.vectors) {
+      const endX = x + vec.length * Math.cos(vec.angle);
+      const endY = y + vec.length * Math.sin(vec.angle);
+      chain.push([x, y, endX, endY, vec.color]);
+      x = endX; y = endY;
+    }
+    return chain;
+  }
+}
+
+// ====================
+// HOME PAGE VIEW
+// ====================
+
+const BAND_HEIGHT = 70;
+
+function getNavItems(app) {
+  return [
+    { text: 'Play with Vectors', cx: 530, page: 'vectors', hasSubmenu: false },
+    { text: "Explore Fourier Series", cx: 720, page: null, hasSubmenu: true },
+    { text: 'Decode your Drawings', cx: 900, page: 'drawings', hasSubmenu: false },
+  ];
+}
+
+function getHoveredNavItem(app, mouseX, mouseY) {
+  if (mouseY > BAND_HEIGHT) return null;
+  for (const item of getNavItems(app)) {
+    if (Math.abs(mouseX - item.cx) < 90) return item;
+  }
+  return null;
+}
+
+function getFourierSubmenu() {
+  return [
+    { text: '1-D', hasSubmenu: true },
+    { text: '2-D', hasSubmenu: true },
+  ];
+}
+
+function getFourier1DSubmenu() {
+  return [
+    { text: 'Square Wave', page: 'fourier-square' },
+    { text: 'Triangle Wave', page: 'fourier-triangle' },
+    { text: 'Sawtooth Wave', page: 'fourier-sawtooth' },
+  ];
+}
+
+function getFourier2DSubmenu() {
+  return [
+    { text: 'Equilateral Triangle', page: 'fourier-2d-triangle' },
+    { text: 'Square (Diamond)', page: 'fourier-2d-square' },
+    { text: 'Italic f', page: 'fourier-2d-f' },
+  ];
+}
+
+function drawHomePage(app) {
+  drawRect(0, 0, app.width, app.height, { fill: rgb(10, 5, 35) });
+  drawRect(0, 0, app.width, BAND_HEIGHT, { fill: 'cyan', opacity: 50 });
+
+  drawLabel('The Ultimate Graphics Playground', 20, BAND_HEIGHT / 2,
+    { fill: 'white', size: 20, bold: true, align: 'left' });
+
+  drawLine(460, 12, 460, BAND_HEIGHT - 12, { fill: 'white', lineWidth: 1, opacity: 60 });
+
+  for (const item of getNavItems(app)) {
+    const cxv = item.cx, cyv = BAND_HEIGHT / 2;
+    const isHovered = (app.hoveredNavItem !== null && app.hoveredNavItem.text === item.text);
+
+    const textWidth = item.text.length * 7.5;
+    const lineOpacity = isHovered ? 80 : 60;
+    drawLine(cxv - textWidth / 2, cyv + 14, cxv + textWidth / 2, cyv + 14,
+      { fill: 'white', lineWidth: 1, opacity: lineOpacity });
+
+    drawLabel(item.text, cxv, cyv, { fill: 'white', size: 14, bold: true });
+  }
+
+  drawHomeWaves(app);
+
+  if (app.hoveredNavItem !== null && app.hoveredNavItem.text === "Explore Fourier Series") {
+    drawFourierSubmenu(app);
+  }
+}
+
+function getHomeGraphBounds(app) {
+  const width = 700, height = 380;
+  const centerX = app.width / 2;
+  const centerY = BAND_HEIGHT + (app.height - BAND_HEIGHT) / 2;
+  return [centerX - width / 2, centerY - height / 2, centerX + width / 2, centerY + height / 2];
+}
+
+function makeHomeWaves(app) {
+  const [left, top, right, bottom] = getHomeGraphBounds(app);
+  const centerX = (left + right) / 2;
+  const centerY = (top + bottom) / 2;
+  const maxAmplitude = (bottom - top) / 2 * 0.8;
+
+  const numWaves = 5;
+  const numPoints = 150;
+  const harmonics = [1, 2, 3, 4, 5];
+  // shuffle (Fisher-Yates), mirrors Python's random.shuffle
+  for (let i = harmonics.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [harmonics[i], harmonics[j]] = [harmonics[j], harmonics[i]];
+  }
+
+  app.homeWaves = [];
+  harmonics.forEach((n, i) => {
+    const amplitude = maxAmplitude / n;
+    const ratio = i / (numWaves - 1);
+    const color = rgb(
+      Math.trunc(72 + ratio * (255 - 72)),
+      Math.trunc(209 + ratio * (255 - 209)),
+      Math.trunc(204 + ratio * (255 - 204))
+    );
+
+    const points = [];
+    for (let k = 0; k <= numPoints; k++) {
+      const x = left + (right - left) * k / numPoints;
+      const t = (x - centerX) / (right - left);
+      const y = centerY - amplitude * Math.sin(n * 2 * Math.PI * t);
+      points.push([x, y]);
+    }
+    app.homeWaves.push({ points, color, lineWidth: 2.5 - 0.2 * n, harmonic: n });
+  });
+
+  app.homeWaves.sort((a, b) => b.harmonic - a.harmonic);
+}
+
+function drawHomeWaves(app) {
+  const [left, top, right, bottom] = getHomeGraphBounds(app);
+  const centerX = (left + right) / 2;
+  const centerY = (top + bottom) / 2;
+
+  drawLine(left - 25, centerY, right + 25, centerY, { fill: 'white', lineWidth: 1, opacity: 60, arrowEnd: true });
+  drawLine(centerX, bottom, centerX, top - 10, { fill: 'white', lineWidth: 1, opacity: 60, arrowEnd: true });
+
+  for (const wave of app.homeWaves) {
+    const pts = wave.points;
+    for (let k = 0; k < pts.length - 1; k++) {
+      drawLine(pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1],
+        { fill: wave.color, lineWidth: wave.lineWidth, opacity: 75 });
+    }
+  }
+}
+
+function drawFourierSubmenu(app) {
+  const submenuX = 720 - 50;
+  const submenuY = BAND_HEIGHT;
+  const submenuWidth = 100;
+  const itemHeight = 35;
+
+  const submenu1 = getFourierSubmenu();
+
+  drawRect(submenuX, submenuY, submenuWidth, submenu1.length * itemHeight,
+    { fill: rgb(20, 15, 50), border: 'cyan', borderWidth: 1 });
+
+  submenu1.forEach((option, i) => {
+    const itemY = submenuY + i * itemHeight;
+    const isHovered = (app.hoveredFourierOption === option.text);
+
+    if (isHovered) {
+      drawRect(submenuX, itemY, submenuWidth, itemHeight, { fill: 'cyan', opacity: 20 });
+    }
+
+    const textColor = (option.enabled === undefined || option.enabled) ? 'white' : 'gray';
+    drawLabel(option.text, submenuX + submenuWidth / 2, itemY + itemHeight / 2,
+      { fill: textColor, size: 12, bold: true });
+
+    if (option.hasSubmenu) {
+      drawLabel('>', submenuX + submenuWidth - 15, itemY + itemHeight / 2, { fill: 'white', size: 10 });
+    }
+  });
+
+  if (app.hoveredFourierOption === '1-D') {
+    const submenu2X = submenuX + submenuWidth;
+    const submenu2Y = submenuY;
+    const submenu2Width = 120;
+
+    const submenu2 = getFourier1DSubmenu();
+
+    drawRect(submenu2X, submenu2Y, submenu2Width, submenu2.length * itemHeight,
+      { fill: rgb(20, 15, 50), border: 'cyan', borderWidth: 1 });
+
+    submenu2.forEach((option, i) => {
+      const itemY = submenu2Y + i * itemHeight;
+      const isHovered = (app.hovered1DOption === option.text);
+
+      if (isHovered) {
+        drawRect(submenu2X, itemY, submenu2Width, itemHeight, { fill: 'cyan', opacity: 20 });
+      }
+
+      drawLabel(option.text, submenu2X + submenu2Width / 2, itemY + itemHeight / 2,
+        { fill: 'white', size: 12, bold: true });
+    });
+  }
+
+  if (app.hoveredFourierOption === '2-D') {
+    const submenu2X = submenuX + submenuWidth;
+    const submenu2Y = submenuY + itemHeight;
+    const submenu2Width = 150;
+
+    const submenu2 = getFourier2DSubmenu();
+
+    drawRect(submenu2X, submenu2Y, submenu2Width, submenu2.length * itemHeight,
+      { fill: rgb(20, 15, 50), border: 'cyan', borderWidth: 1 });
+
+    submenu2.forEach((option, i) => {
+      const itemY = submenu2Y + i * itemHeight;
+      const isHovered = (app.hovered2DOption === option.text);
+
+      if (isHovered) {
+        drawRect(submenu2X, itemY, submenu2Width, itemHeight, { fill: 'cyan', opacity: 20 });
+      }
+
+      drawLabel(option.text, submenu2X + submenu2Width / 2, itemY + itemHeight / 2,
+        { fill: 'white', size: 12, bold: true });
+    });
+  }
+}
+
+function isClickOnNavItem(app, mouseX, mouseY) {
+  if (mouseY > BAND_HEIGHT) return null;
+  for (const item of getNavItems(app)) {
+    if (!item.hasSubmenu && Math.abs(mouseX - item.cx) < 90) return item.page;
+  }
+  return null;
+}
+
+// ====================
+// HOME BUTTON (non-home pages)
+// ====================
+
+function drawHomeButton(app) {
+  drawPolygon([28, 8, 6, 27, 14, 27, 14, 48, 42, 48, 42, 27, 50, 27],
+    { fill: 'cyan', opacity: 40, border: 'white', borderWidth: 1 });
+  drawRect(21, 35, 14, 13, { fill: rgb(10, 5, 35) });
+}
+
+function isClickOnHomeButton(mouseX, mouseY) {
+  return 4 <= mouseX && mouseX <= 54 && 4 <= mouseY && mouseY <= 52;
+}
+
+function drawBackground(app) {
+  drawRect(0, 0, app.width, app.height, { fill: rgb(10, 5, 35) });
+}
+
+// ====================
+// VECTORS PAGE VIEW
+// ====================
+
+function drawVector(app) {
+  const model = app.model;
+  const chain = model.getVectorChain();
+  const [finalX, finalY] = model.getFinalEndpoint();
+
+  if (model.trailData.length >= 2) {
+    for (let i = 0; i < model.trailData.length - 1; i++) {
+      const [x1, y1] = model.trailData[i];
+      const [x2, y2] = model.trailData[i + 1];
+      drawLine(x1, y1, x2, y2, { fill: 'darkOrange', lineWidth: 2 });
+    }
+  }
+
+  for (const [startX, startY, endX, endY, color] of chain) {
+    drawLine(startX, startY, endX, endY, { fill: color, lineWidth: 3 });
+
+    const arrowSize = 8, arrowAngle = 0.5;
+    const angle = Math.atan2(endY - startY, endX - startX);
+    const leftX = endX - arrowSize * Math.cos(angle - arrowAngle);
+    const leftY = endY - arrowSize * Math.sin(angle - arrowAngle);
+    const rightX = endX - arrowSize * Math.cos(angle + arrowAngle);
+    const rightY = endY - arrowSize * Math.sin(angle + arrowAngle);
+    drawPolygon([endX, endY, leftX, leftY, rightX, rightY], { fill: color });
+  }
+
+  drawCircle(model.centerX, model.centerY, 4, { fill: 'white' });
+
+  if (model.waveData.length > 0) {
+    drawLine(finalX, finalY, model.dividerX - 10, finalY,
+      { fill: 'darkOrange', lineWidth: 1, opacity: 50, dashes: true });
+  }
+}
+
+function drawGraph(app) {
+  const model = app.model;
+  const [finalX, finalY] = model.getFinalEndpoint();
+  const graphTop = model.graphTop;
+  const graphBottom = model.graphBottom;
+
+  drawLine(model.graphLeft, graphTop, model.graphLeft, graphBottom, { fill: 'white', lineWidth: 2 });
+  drawLine(model.graphLeft, model.graphCenterY, model.graphRight, model.graphCenterY, { fill: 'white', lineWidth: 2 });
+
+  drawLabel('y', model.graphLeft - 20, graphTop - 20, { fill: 'white', size: 16, bold: true });
+  drawLabel('t', model.graphRight + 20, model.graphCenterY, { fill: 'white', size: 16, bold: true });
+
+  drawLabel('0', model.graphLeft - 20, model.graphCenterY, { fill: 'white', size: 12 });
+
+  if (model.waveData.length >= 2) {
+    const dataLen = model.waveData.length;
+    const pixelsPerPoint = 2;
+
+    for (let i = 0; i < dataLen - 1; i++) {
+      const reverseIdx = dataLen - 1 - i;
+
+      const x1 = model.graphLeft + i * pixelsPerPoint;
+      const x2 = model.graphLeft + (i + 1) * pixelsPerPoint;
+
+      if (x1 > model.graphRight) break;
+
+      const y1 = model.waveData[reverseIdx];
+      const y2 = model.waveData[reverseIdx - 1];
+
+      drawLine(x1, y1, x2, y2, { fill: 'cyan', lineWidth: 2 });
+    }
+  }
+
+  if (model.waveData.length > 0) {
+    drawCircle(model.graphLeft, finalY, 5, { fill: 'darkOrange', border: 'white', borderWidth: 1 });
+  }
+}
+
+function drawIndividualVectors(app) {
+  const model = app.model;
+  const backgroundColor = rgb(10, 5, 35);
+  const dividerY = model.bottomSectionTop - 20;
+
+  drawRect(model.vectorListLeft, model.vectorListTop, model.vectorListWidth, model.vectorListHeight,
+    { fill: rgb(15, 10, 40), border: 'white', borderWidth: 1 });
+
+  model.updateMaxScroll();
+
+  const vectors = model.vectors;
+
+  if (vectors.length > 0) {
+    const maxLength = Math.max(...vectors.map(v => v.length));
+    const cardInnerWidth = model.vectorListWidth - 20;
+    const cardDisplayRadius = Math.min(cardInnerWidth / 3, (model.vectorCardHeight - 60) / 2) * 0.9;
+    const sharedScale = cardDisplayRadius / maxLength;
+
+    let currentY = model.vectorListTop + 10 - model.scrollOffset;
+
+    for (let i = 0; i < vectors.length; i++) {
+      const vec = vectors[i];
+      const cardY = currentY;
+
+      if (cardY + model.vectorCardHeight > model.vectorListTop && cardY < model.vectorListTop + model.vectorListHeight) {
+        drawVectorCard(app, vec, i, model.vectorListLeft + 10, cardY,
+          model.vectorListWidth - 20, model.vectorCardHeight, sharedScale);
+      }
+
+      currentY += model.vectorCardHeight + model.vectorCardSpacing;
+    }
+  }
+
+  drawRect(0, 0, app.width, model.vectorListTop, { fill: backgroundColor });
+  drawRect(0, model.vectorListTop + model.vectorListHeight,
+    app.width, app.height - (model.vectorListTop + model.vectorListHeight), { fill: backgroundColor });
+
+  drawLine(0, dividerY, app.width, dividerY, { fill: 'white', lineWidth: 1, opacity: 30 });
+  drawLabel("Individual Vectors", model.bottomLeftWidth / 2, model.bottomSectionTop + 15,
+    { fill: 'white', size: 16, bold: true });
+
+  drawRect(model.addButtonX, model.addButtonY, model.addButtonWidth, model.addButtonHeight,
+    { fill: rgb(40, 100, 140), border: 'cyan', borderWidth: 2 });
+  drawLabel('+ Add Vector', model.addButtonX + model.addButtonWidth / 2,
+    model.addButtonY + model.addButtonHeight / 2, { fill: 'white', size: 14, bold: true });
+
+  if (model.maxScrollOffset > 0) {
+    const scrollbarHeight = Math.max(30, (model.vectorListHeight / (model.vectorListHeight + model.maxScrollOffset)) * model.vectorListHeight);
+    const scrollbarY = model.vectorListTop + (model.scrollOffset / model.maxScrollOffset) * (model.vectorListHeight - scrollbarHeight);
+    const scrollbarX = model.vectorListLeft + model.vectorListWidth - 8;
+    drawRect(scrollbarX, scrollbarY, 5, scrollbarHeight, { fill: 'white', opacity: 50 });
+  }
+}
+
+function drawVectorCard(app, vec, index, x, y, width, height, sharedScale) {
+  const model = app.model;
+
+  if (y + height < model.vectorListTop || y > model.vectorListTop + model.vectorListHeight) return;
+
+  drawRect(x, y, width, height, { fill: rgb(25, 20, 55), border: vec.color, borderWidth: 2 });
+
+  drawLabel(vec.name, x + width / 2, y + 15, { fill: vec.color, size: 14, bold: true });
+
+  const centerX = x + width / 2;
+  const centerY = y + 70;
+  const scaledLength = vec.length * sharedScale;
+
+  const endX = centerX + scaledLength * Math.cos(vec.angle);
+  const endY = centerY + scaledLength * Math.sin(vec.angle);
+
+  drawCircle(centerX, centerY, scaledLength, { fill: null, border: vec.color, borderWidth: 1, opacity: 20 });
+
+  drawLine(centerX, centerY, endX, endY, { fill: vec.color, lineWidth: 2 });
+
+  const arrowSize = 10, arrowAngle = 0.5;
+  const leftX = endX - arrowSize * Math.cos(vec.angle - arrowAngle);
+  const leftY = endY - arrowSize * Math.sin(vec.angle - arrowAngle);
+  const rightX = endX - arrowSize * Math.cos(vec.angle + arrowAngle);
+  const rightY = endY - arrowSize * Math.sin(vec.angle + arrowAngle);
+  drawPolygon([endX, endY, leftX, leftY, rightX, rightY], { fill: vec.color });
+
+  const sliderY = y + height - 50;
+  const sliderWidth = width - 110;
+  const sliderX = x + 90;
+
+  drawLabel('Radius', x + 15, sliderY - 15, { fill: 'white', size: 10, align: 'left' });
+  drawRect(sliderX, sliderY - 15, sliderWidth, 4, { fill: 'gray' });
+
+  const radiusRatio = (vec.length - 10) / (150 - 10);
+  const radiusKnobX = sliderX + radiusRatio * sliderWidth;
+  drawCircle(radiusKnobX, sliderY - 13, 7, { fill: vec.color, border: 'white', borderWidth: 1 });
+
+  const angVelY = sliderY + 20;
+  const angVelDisplay = Math.abs(vec.angularVelocity);
+  drawLabel('Frequency', x + 15, angVelY - 15, { fill: 'white', size: 10, align: 'left' });
+  drawRect(sliderX, angVelY - 15, sliderWidth, 4, { fill: 'gray' });
+
+  const angVelRatio = (angVelDisplay - 0.001) / (0.1 - 0.001);
+  const angVelKnobX = sliderX + angVelRatio * sliderWidth;
+  drawCircle(angVelKnobX, angVelY - 13, 7, { fill: vec.color, border: 'white', borderWidth: 1 });
+}
+
+function getSliderAtPoint(app, mouseX, mouseY) {
+  const model = app.model;
+  const vectors = model.vectors;
+
+  let currentY = model.vectorListTop + 10 - model.scrollOffset;
+
+  for (let i = 0; i < vectors.length; i++) {
+    const vec = vectors[i];
+    const cardY = currentY;
+    const cardX = model.vectorListLeft + 10;
+    const cardWidth = model.vectorListWidth - 20;
+    const cardHeight = model.vectorCardHeight;
+
+    if (cardY + cardHeight > model.vectorListTop && cardY < model.vectorListTop + model.vectorListHeight &&
+      cardX <= mouseX && mouseX <= cardX + cardWidth && cardY <= mouseY && mouseY <= cardY + cardHeight) {
+
+      const sliderY = cardY + cardHeight - 50;
+      const sliderWidth = cardWidth - 110;
+      const sliderX = cardX + 90;
+
+      const radiusRatio = (vec.length - 10) / (150 - 10);
+      const radiusKnobX = sliderX + radiusRatio * sliderWidth;
+      if (Math.abs(mouseX - radiusKnobX) < 10 && Math.abs(mouseY - (sliderY - 13)) < 10) {
+        return [i, 'radius'];
+      }
+
+      const angVelY = sliderY + 20;
+      const angVelDisplay = Math.abs(vec.angularVelocity);
+      const angVelRatio = (angVelDisplay - 0.001) / (0.1 - 0.001);
+      const angVelKnobX = sliderX + angVelRatio * sliderWidth;
+      if (Math.abs(mouseX - angVelKnobX) < 10 && Math.abs(mouseY - (angVelY - 13)) < 10) {
+        return [i, 'angvel'];
+      }
+    }
+
+    currentY += cardHeight + model.vectorCardSpacing;
+  }
+
+  return null;
+}
+
+function updateSliderValue(app, mouseX) {
+  if (app.model.activeSliderId === null) return;
+
+  const model = app.model;
+  const [vectorIndex, sliderType] = model.activeSliderId;
+
+  const cardX = model.vectorListLeft + 10;
+  const cardWidth = model.vectorListWidth - 20;
+  const sliderWidth = cardWidth - 110;
+  const sliderX = cardX + 90;
+
+  let ratio = (mouseX - sliderX) / sliderWidth;
+  ratio = Math.max(0, Math.min(1, ratio));
+
+  if (sliderType === 'radius') {
+    const newLength = 10 + ratio * (150 - 10);
+    model.setVectorProperty(vectorIndex, 'length', newLength);
+  } else if (sliderType === 'angvel') {
+    const newAngVel = -(0.001 + ratio * (0.1 - 0.001));
+    model.setVectorProperty(vectorIndex, 'angularVelocity', newAngVel);
+  }
+}
+
+function drawDivider(app) {
+  drawLine(app.model.dividerX, 0, app.model.dividerX, app.height, { fill: 'white', lineWidth: 1, opacity: 30 });
+}
+
+function drawButton(app) {
+  // NOTE: faithfully ported quirk - the original always reads app.model
+  // (the Vectors-page model) here, even on other pages, even though each
+  // page's own model has different button-hitbox coordinates used for
+  // click detection. Drawn position and clickable position can differ
+  // slightly on non-Vectors pages; kept as-is to match the original app.
+  const model = app.model;
+
+  drawCircle(model.infoButtonX, model.infoButtonY, model.infoButtonRadius,
+    { fill: 'darkTurquoise', opacity: 50, border: 'white', borderWidth: 1 });
+  drawLabel('i', model.infoButtonX, model.infoButtonY,
+    { fill: rgb(30, 25, 70), size: 24, bold: true, font: 'monospace' });
+
+  const buttonColor = model.isRotating ? 'cornflowerBlue' : 'darkBlue';
+  drawRect(model.startStopButtonX, model.startStopButtonY, model.buttonWidth, model.buttonHeight,
+    { fill: buttonColor, border: 'royalBlue', borderWidth: 2 });
+
+  const buttonText = model.isRotating ? 'Stop' : 'Start';
+  drawLabel(buttonText, model.startStopButtonX + model.buttonWidth / 2,
+    model.startStopButtonY + model.buttonHeight / 2, { size: 14, bold: true, fill: 'white' });
+
+  drawRect(model.restartButtonX, model.restartButtonY, model.buttonWidth, model.buttonHeight,
+    { fill: 'skyBlue', border: 'deepSkyBlue', borderWidth: 2 });
+
+  drawLabel('Restart', model.restartButtonX + model.buttonWidth / 2,
+    model.restartButtonY + model.buttonHeight / 2, { size: 14, bold: true, fill: 'white' });
+}
+
+// ====================
+// FOURIER (1-D) PAGE VIEW
+// ====================
+
+function drawFourierPage(app) {
+  drawBackground(app);
+  drawDivider(app);
+
+  const model = app.fourierModel;
+  drawFourierIndividualVectors(app, model);
+  drawFourierVectors(model);
+  drawFourierGraph(model);
+  drawReferenceWave(app);
+  drawButton(app);
+  drawHomeButton(app);
+}
+
+function drawTrianglePage(app) {
+  drawBackground(app);
+  drawDivider(app);
+  drawButton(app);
+  drawHomeButton(app);
+
+  const model = app.triangleModel;
+  drawFourierIndividualVectors(app, model);
+  drawFourierVectors(model);
+  drawFourierGraph(model);
+  drawReferenceTriangleWave(app);
+  drawButton(app);
+  drawHomeButton(app);
+}
+
+function drawSawtoothPage(app) {
+  drawBackground(app);
+  drawDivider(app);
+
+  const model = app.sawtoothModel;
+  drawFourierIndividualVectors(app, model);
+  drawFourierVectors(model);
+  drawFourierGraph(model);
+  drawReferenceSawtoothWave(app);
+  drawButton(app);
+  drawHomeButton(app);
+}
+
+function drawFourierVectors(model) {
+  const chain = model.getVectorChain();
+  const [finalX, finalY] = model.getFinalEndpoint();
+
+  if (model.trailData.length >= 2) {
+    for (let i = 0; i < model.trailData.length - 1; i++) {
+      const [x1, y1] = model.trailData[i];
+      const [x2, y2] = model.trailData[i + 1];
+      drawLine(x1, y1, x2, y2, { fill: 'white', lineWidth: 2, opacity: 50 });
+    }
+  }
+
+  chain.forEach(([startX, startY, endX, endY], i) => {
+    const vec = model.vectors[i];
+    drawLine(startX, startY, endX, endY, { fill: vec.color, lineWidth: 2 });
+
+    const arrowSize = 8, arrowAngle = 0.5;
+    const angle = vec.angle;
+    const leftX = endX - arrowSize * Math.cos(angle - arrowAngle);
+    const leftY = endY - arrowSize * Math.sin(angle - arrowAngle);
+    const rightX = endX - arrowSize * Math.cos(angle + arrowAngle);
+    const rightY = endY - arrowSize * Math.sin(angle + arrowAngle);
+    drawPolygon([endX, endY, leftX, leftY, rightX, rightY], { fill: vec.color });
+  });
+
+  drawCircle(model.centerX, model.centerY, 3, { fill: 'white' });
+
+  if (model.waveData.length > 0) {
+    drawLine(finalX, finalY, model.dividerX - 10, finalY,
+      { fill: 'darkOrange', lineWidth: 1, opacity: 50, dashes: true });
+  }
+}
+
+function drawFourierGraph(model) {
+  const [, finalY] = model.getFinalEndpoint();
+  const fourierSeries = model.getFourierSereis();
+
+  drawLabel("Fourier Series Approximation", (model.graphLeft + model.graphRight) / 2, model.graphTop - 30,
+    { fill: 'white', size: 14, bold: true });
+
+  drawLabel(fourierSeries, (model.graphLeft + model.graphRight) / 2, model.graphTop - 12,
+    { fill: 'cyan', size: 14, bold: false });
+
+  drawLine(model.graphLeft, model.graphTop, model.graphLeft, model.graphBottom, { fill: 'white', lineWidth: 2 });
+  drawLine(model.graphLeft, model.graphCenterY, model.graphRight, model.graphCenterY, { fill: 'white', lineWidth: 2 });
+
+  drawLabel('y', model.graphLeft - 20, model.graphTop - 20, { fill: 'white', size: 16, bold: true });
+  drawLabel('t', model.graphRight + 20, model.graphCenterY, { fill: 'white', size: 16, bold: true });
+
+  if (model.waveData.length >= 2) {
+    const dataLen = model.waveData.length;
+    const pixelsPerPoint = 2;
+
+    for (let i = 0; i < dataLen - 1; i++) {
+      const reverseIdx = dataLen - 1 - i;
+
+      const x1 = model.graphLeft + i * pixelsPerPoint;
+      const x2 = model.graphLeft + (i + 1) * pixelsPerPoint;
+
+      if (x1 > model.graphRight) break;
+
+      const y1 = model.waveData[reverseIdx];
+      const y2 = model.waveData[reverseIdx - 1];
+
+      drawLine(x1, y1, x2, y2, { fill: 'cyan', lineWidth: 2 });
+    }
+  }
+
+  if (model.waveData.length > 0) {
+    drawCircle(model.graphLeft, finalY, 5, { fill: 'darkOrange', border: 'white', borderWidth: 1 });
+  }
+
+  const sliderY = model.numTermsSliderTop;
+  const sliderLeft = model.numTermsSliderLeft;
+  const sliderWidth = model.numTermsSliderWidth;
+
+  drawLabel(`Number of Terms: ${model.numTerms}`, sliderLeft + sliderWidth / 2, sliderY - 20,
+    { fill: 'white', size: 12, bold: true });
+
+  drawRect(sliderLeft, sliderY - 3, sliderWidth, 6, { fill: 'gray' });
+
+  const ratio = (model.numTerms - 1) / (model.maxTerms - 1);
+  const knobX = sliderLeft + ratio * sliderWidth;
+  drawCircle(knobX, sliderY, 8, { fill: 'cyan', border: 'white', borderWidth: 2 });
+
+  drawLabel('1', sliderLeft - 15, sliderY, { fill: 'white', size: 10 });
+  drawLabel(String(model.maxTerms), sliderLeft + sliderWidth + 15, sliderY, { fill: 'white', size: 10 });
+}
+
+function drawFourierIndividualVectors(app, model) {
+  const backgroundColor = rgb(10, 5, 35);
+  const dividerY = model.bottomSectionTop - 20;
+
+  drawRect(model.vectorListLeft, model.vectorListTop, model.vectorListWidth, model.vectorListHeight,
+    { fill: rgb(15, 10, 40), border: 'white', borderWidth: 1 });
+
+  model.updateMaxScroll();
+
+  const maxLength = Math.max(...model.vectors.map(v => Math.max(v.baseLength, v.length)));
+  const cardInnerWidth = model.vectorListWidth - 20;
+  const cardDisplayRadius = Math.min(cardInnerWidth / 3, (model.vectorCardHeight - 80) / 2) * 0.9;
+  const sharedScale = cardDisplayRadius / maxLength;
+
+  let currentY = model.vectorListTop + 10 - model.scrollOffset;
+
+  model.vectors.forEach((vec, i) => {
+    const cardY = currentY;
+
+    if (cardY + model.vectorCardHeight > model.vectorListTop && cardY < model.vectorListTop + model.vectorListHeight) {
+      drawFourierVectorCard(model, vec, i, model.vectorListLeft + 10, cardY,
+        model.vectorListWidth - 20, model.vectorCardHeight, sharedScale);
+      drawGainSlider(vec, model.vectorListLeft + 10, cardY, model.vectorListWidth - 20, model.vectorCardHeight);
+    }
+
+    currentY += model.vectorCardHeight + model.vectorCardSpacing;
+  });
+
+  drawRect(0, 0, app.width, model.vectorListTop, { fill: backgroundColor });
+  drawRect(0, model.vectorListTop + model.vectorListHeight,
+    app.width, app.height - (model.vectorListTop + model.vectorListHeight), { fill: backgroundColor });
+
+  drawLine(0, dividerY, app.width, dividerY, { fill: 'white', lineWidth: 1, opacity: 30 });
+  drawLabel("Fourier Series Terms", model.bottomLeftWidth / 2, model.bottomSectionTop + 15,
+    { fill: 'white', size: 16, bold: true });
+
+  if (model.maxScrollOffset > 0) {
+    const scrollbarHeight = Math.max(30, (model.vectorListHeight / (model.vectorListHeight + model.maxScrollOffset)) * model.vectorListHeight);
+    const scrollbarY = model.vectorListTop + (model.scrollOffset / model.maxScrollOffset) * (model.vectorListHeight - scrollbarHeight);
+    const scrollbarX = model.vectorListLeft + model.vectorListWidth - 8;
+    drawRect(scrollbarX, scrollbarY, 5, scrollbarHeight, { fill: 'white', opacity: 50 });
+  }
+}
+
+function drawFourierVectorCard(model, vec, index, x, y, width, height, sharedScale) {
+  drawRect(x, y, width, height, { fill: rgb(25, 20, 55), border: vec.color, borderWidth: 2 });
+
+  const n = vec.harmonic;
+
+  drawLabel(`Term #${index + 1}: n = ${n}`, x + width / 2, y + 12, { fill: vec.color, size: 12, bold: true });
+
+  let termFormula;
+  if (n === 1) termFormula = `(4/\u03c0)sin(\u03c9t)`;
+  else termFormula = `(4/\u03c0) \u00d7 (1/${n})sin(${n}\u03c9t)`;
+
+  drawLabel(termFormula, x + width / 2, y + 28, { fill: 'white', size: 14 });
+
+  const centerX = x + width / 2;
+  const centerY = y + height / 2 + 5;
+  const scaledLength = vec.length * sharedScale;
+
+  const endX = centerX + scaledLength * Math.cos(vec.angle);
+  const endY = centerY + scaledLength * Math.sin(vec.angle);
+
+  drawCircle(centerX, centerY, scaledLength, { fill: null, border: vec.color, borderWidth: 1, opacity: 20 });
+  drawLine(centerX, centerY, endX, endY, { fill: vec.color, lineWidth: 2 });
+
+  const arrowSize = 8, arrowAngle = 0.5;
+  const leftX = endX - arrowSize * Math.cos(vec.angle - arrowAngle);
+  const leftY = endY - arrowSize * Math.sin(vec.angle - arrowAngle);
+  const rightX = endX - arrowSize * Math.cos(vec.angle + arrowAngle);
+  const rightY = endY - arrowSize * Math.sin(vec.angle + arrowAngle);
+  drawPolygon([endX, endY, leftX, leftY, rightX, rightY], { fill: vec.color });
+}
+
+function drawReferenceWave(app) {
+  const model = app.fourierModel;
+
+  const refLeft = model.dividerX + 60;
+  const refRight = app.width - 40;
+  const refTop = model.bottomSectionTop + 40;
+  const refBottom = app.height - 40;
+  const refWidth = refRight - refLeft;
+  const refHeight = refBottom - refTop;
+  const refCenterY = (refTop + refBottom) / 2;
+
+  drawRect(refLeft - 10, refTop - 10, refWidth + 20, refHeight + 20, { fill: rgb(15, 10, 40), border: null, borderWidth: 1 });
+
+  drawLabel("Target: Square Wave", (refLeft + refRight) / 2, refTop - 25, { fill: 'white', size: 14, bold: true });
+
+  drawLine(refLeft, refTop, refLeft, refBottom, { fill: 'white', lineWidth: 1, opacity: 50 });
+  drawLine(refLeft, refCenterY, refRight, refCenterY, { fill: 'white', lineWidth: 1, opacity: 50 });
+
+  const squareAmplitude = refHeight * 0.35;
+  const periodPixels = refWidth / 3;
+
+  for (let cycle = 0; cycle < 3; cycle++) {
+    const cycleStartX = refLeft + cycle * periodPixels;
+
+    drawLine(cycleStartX, refCenterY - squareAmplitude, cycleStartX + periodPixels / 2, refCenterY - squareAmplitude,
+      { fill: 'darkCyan', lineWidth: 2 });
+
+    drawLine(cycleStartX + periodPixels / 2, refCenterY - squareAmplitude,
+      cycleStartX + periodPixels / 2, refCenterY + squareAmplitude,
+      { fill: 'darkCyan', lineWidth: 2, dashes: true });
+
+    drawLine(cycleStartX + periodPixels / 2, refCenterY + squareAmplitude,
+      cycleStartX + periodPixels, refCenterY + squareAmplitude,
+      { fill: 'darkCyan', lineWidth: 2 });
+
+    if (cycle < 2) {
+      drawLine(cycleStartX + periodPixels, refCenterY + squareAmplitude,
+        cycleStartX + periodPixels, refCenterY - squareAmplitude,
+        { fill: 'darkCyan', lineWidth: 2, dashes: true });
+    }
+  }
+
+  drawLabel('1', refLeft - 25, refCenterY - squareAmplitude, { fill: 'white', size: 10 });
+  drawLabel('0', refLeft - 20, refCenterY, { fill: 'white', size: 10 });
+  drawLabel('-1', refLeft - 25, refCenterY + squareAmplitude, { fill: 'white', size: 10 });
+
+  const formulaY = refTop - 5;
+  drawLabel("f(t) = { +1  if  sin(\u03c9t) > 0,  -1  if  sin(\u03c9t) < 0 }",
+    (refLeft + refRight) / 2, formulaY, { fill: 'cyan', size: 14, bold: false });
+}
+
+// ====================
+// TRIANGLE WAVE REFERENCE VIEW
+// ====================
+
+function drawReferenceTriangleWave(app) {
+  const model = app.triangleModel;
+
+  const graphTop = model.graphBottom + 60;
+  const graphBottom = app.height - 40;
+  const graphLeft = model.graphLeft;
+  const graphRight = model.graphRight;
+  const graphCenterY = (graphTop + graphBottom) / 2;
+  const graphHeight = graphBottom - graphTop;
+
+  drawLine(graphLeft, graphTop, graphLeft, graphBottom, { fill: 'white', lineWidth: 2 });
+  drawLine(graphLeft, graphCenterY, graphRight, graphCenterY, { fill: 'white', lineWidth: 2 });
+
+  const numPoints = 200;
+  const numCycles = 2;
+  const totalWidth = graphRight - graphLeft;
+  const amplitude = graphHeight / 2 * 0.7;
+
+  function triangleWave(t) {
+    const phase = t - Math.floor(t);
+    if (phase < 0.25) return 4 * phase;
+    if (phase < 0.75) return 2 - 4 * phase;
+    return 4 * phase - 4;
+  }
+
+  for (let i = 0; i < numPoints; i++) {
+    const frac1 = i / numPoints;
+    const frac2 = (i + 1) / numPoints;
+
+    const y1 = graphCenterY - triangleWave(frac1 * numCycles) * amplitude;
+    const y2 = graphCenterY - triangleWave(frac2 * numCycles) * amplitude;
+
+    const x1 = graphRight - frac1 * totalWidth;
+    const x2 = graphRight - frac2 * totalWidth;
+
+    drawLine(x1, y1, x2, y2, { fill: 'darkCyan', lineWidth: 2 });
+  }
+
+  drawLabel('Target : Triangle Wave', (graphLeft + graphRight) / 2, graphTop - 25, { fill: 'white', size: 14, bold: true });
+
+  const formulaY = graphTop - 5;
+  drawLabel('(2/\u03c0)\u00b7x for \u2212\u03c0/2 \u2264 x \u2264 \u03c0/2; 2 \u2212 (2/\u03c0)\u00b7x for \u03c0/2 \u2264 x \u2264 3\u03c0/2',
+    (graphLeft + graphRight) / 2, formulaY, { fill: 'cyan', size: 14, bold: false });
+}
+
+// ====================
+// SAWTOOTH WAVE REFERENCE VIEW
+// ====================
+
+function drawReferenceSawtoothWave(app) {
+  const model = app.sawtoothModel;
+
+  const graphTop = model.graphBottom + 60;
+  const graphBottom = app.height - 40;
+  const graphLeft = model.graphLeft;
+  const graphRight = model.graphRight;
+  const graphCenterY = (graphTop + graphBottom) / 2;
+  const graphHeight = graphBottom - graphTop;
+
+  drawLine(graphLeft, graphTop, graphLeft, graphBottom, { fill: 'white', lineWidth: 2 });
+  drawLine(graphLeft, graphCenterY, graphRight, graphCenterY, { fill: 'white', lineWidth: 2 });
+
+  const numPoints = 200;
+  const numCycles = 2;
+  const totalWidth = graphRight - graphLeft;
+  const amplitude = graphHeight / 2 * 0.7;
+
+  function sawtoothWave(t) {
+    const phase = t - Math.floor(t);
+    return 2 * phase - 1;
+  }
+
+  for (let i = 0; i < numPoints; i++) {
+    const frac1 = i / numPoints;
+    const frac2 = (i + 1) / numPoints;
+
+    const y1 = graphCenterY - sawtoothWave(frac1 * numCycles) * amplitude;
+    const y2 = graphCenterY - sawtoothWave(frac2 * numCycles) * amplitude;
+
+    const x1 = graphRight - frac1 * totalWidth;
+    const x2 = graphRight - frac2 * totalWidth;
+
+    drawLine(x1, y1, x2, y2, { fill: 'darkCyan', lineWidth: 2 });
+  }
+
+  drawLabel('Target : Sawtooth Wave', (graphLeft + graphRight) / 2, graphTop - 25, { fill: 'white', size: 14, bold: true });
+
+  const formulaY = graphTop - 5;
+  drawLabel('f(t)=t for \u2212\u03c0<t<\u03c0', (graphLeft + graphRight) / 2, formulaY, { fill: 'cyan', size: 14, bold: false });
+}
+
+// ====================
+// 2D FOURIER SHAPE PAGE VIEW (shared by triangle, square, f, drawing)
+// ====================
+
+function draw2DShapePage(app, model) {
+  drawBackground(app);
+
+  drawLine(model.dividerX, 0, model.dividerX, app.height, { fill: 'white', lineWidth: 1, opacity: 30 });
+
+  draw2DVectors(app, model);
+  draw2DSlider(app, model);
+  draw2DIndividualVectors(app, model);
+
+  drawButton(app);
+  drawHomeButton(app);
+
+  if (model.showInfoPopup) {
+    draw2DInfoPopup(app, model);
+  }
+}
+
+function draw2DVectors(app, model) {
+  drawRect(model.vectorAreaLeft, model.vectorAreaTop, model.vectorAreaWidth, model.vectorAreaHeight,
+    { fill: null, border: 'white', borderWidth: 1, opacity: 30 });
+
+  const shapeDisplayNames = {
+    triangle: 'Equilateral Triangle',
+    square: 'Square (rotated 45\u00b0)',
+    f: 'Italic Letter f',
+    drawing: 'Your Drawing',
+  };
+  const targetName = shapeDisplayNames[model.shapeType];
+  drawLabel(`Target: ${targetName}`, model.areaCenterX, model.vectorAreaTop + model.vectorAreaHeight + 25,
+    { fill: 'white', size: 14, bold: true });
+
+  if (model.targetPoints.length >= 3) {
+    drawPolygon(model.getTargetOutlineScreen(), { fill: null, border: 'darkOrange', borderWidth: 2, opacity: 25 });
+  }
+
+  if (model.trailData.length >= 2) {
+    for (let i = 0; i < model.trailData.length - 1; i++) {
+      const [x1, y1] = model.trailData[i];
+      const [x2, y2] = model.trailData[i + 1];
+      drawLine(x1, y1, x2, y2, { fill: 'cyan', lineWidth: 2 });
+    }
+  }
+
+  drawCircle(model.vectorCenterX, model.vectorCenterY, 4, { fill: 'white' });
+
+  const chain = model.getVectorChain();
+  for (const [startX, startY, endX, endY, color] of chain) {
+    drawLine(startX, startY, endX, endY, { fill: color, lineWidth: 3 });
+
+    const arrowSize = 8, arrowAngle = 0.5;
+    const angle = Math.atan2(endY - startY, endX - startX);
+    const leftX = endX - arrowSize * Math.cos(angle - arrowAngle);
+    const leftY = endY - arrowSize * Math.sin(angle - arrowAngle);
+    const rightX = endX - arrowSize * Math.cos(angle + arrowAngle);
+    const rightY = endY - arrowSize * Math.sin(angle + arrowAngle);
+    drawPolygon([endX, endY, leftX, leftY, rightX, rightY], { fill: color });
+  }
+
+  if (model.trailData.length > 0) {
+    const [currentX, currentY] = model.trailData[model.trailData.length - 1];
+    drawCircle(currentX, currentY, 2, { fill: 'darkOrange', border: 'white', borderWidth: 1 });
+  }
+}
+
+function draw2DSlider(app, model) {
+  const sliderY = model.numTermsSliderTop;
+  const sliderLeft = model.numTermsSliderLeft;
+  const sliderWidth = model.numTermsSliderWidth;
+  const centerX = model.areaCenterX;
+
+  drawRect(model.vectorsPanelLeft, model.vectorsPanelTop, model.vectorsPanelWidth, model.vectorsPanelHeight,
+    { fill: rgb(20, 15, 50), opacity: 70, border: 'cyan', borderWidth: 1 });
+
+  drawLabel(`Number of Vectors: ${model.vectors.length}`, centerX, sliderY - 40, { fill: 'white', size: 14, bold: true });
+
+  drawLabel(`Number of Terms: ${model.highestHarmonicUsed}`, centerX, sliderY - 22, { fill: 'cyan', size: 12 });
+
+  drawRect(sliderLeft, sliderY - 5, sliderWidth, 10, { fill: 'gray', border: 'white', borderWidth: 1 });
+
+  const ratio = (model.numTerms - 1) / (model.maxTerms - 1);
+  const knobX = sliderLeft + ratio * sliderWidth;
+  drawCircle(knobX, sliderY, 12, { fill: 'mediumTurquoise', border: 'white', borderWidth: 2 });
+
+  drawLabel('1', sliderLeft - 10, sliderY, { fill: 'white', size: 10, align: 'right' });
+  drawLabel(String(model.maxTerms), sliderLeft + sliderWidth + 10, sliderY, { fill: 'white', size: 10, align: 'left' });
+}
+
+function draw2DInfoPopup(app, model) {
+  const centerX = model.areaCenterX;
+
+  const popupWidth = 400;
+  const popupHeight = 76;
+  const popupBottom = model.vectorsPanelTop - 6;
+  const popupTop = popupBottom - popupHeight;
+  const popupLeft = centerX - popupWidth / 2;
+
+  drawRect(popupLeft, popupTop, popupWidth, popupHeight,
+    { fill: 'darkTurquoise', opacity: 40, border: 'cyan', borderWidth: 1.5 });
+
+  const tailHalfWidth = 9;
+  drawPolygon([centerX - tailHalfWidth, popupBottom, centerX + tailHalfWidth, popupBottom, centerX, popupBottom + 9],
+    { fill: 'darkTurquoise', opacity: 40, border: 'cyan', borderWidth: 1.5 });
+
+  drawLabel('Why is the number of vectors and terms different?', centerX, popupTop + 15,
+    { fill: 'white', size: 12, bold: true });
+
+  const p = model.symmetryOrder !== undefined ? model.symmetryOrder : 1;
+  let line1, line2;
+  if (p > 1) {
+    line1 = `This shape\u2019s ${p}-fold symmetry makes ${p - 1} of every ${p} harmonics vanish.`;
+    line2 = 'Vectors = nonzero ones drawn; Terms = highest harmonic n reached.';
+  } else {
+    line1 = 'This shape has no rotational symmetry forcing harmonics to vanish.';
+    line2 = 'Vectors = arrows drawn; Terms = the highest harmonic |n| present.';
+  }
+  drawLabel(line1, centerX, popupTop + 40, { fill: 'lightCyan', size: 11 });
+  drawLabel(line2, centerX, popupTop + 55, { fill: 'lightCyan', size: 11 });
+}
+
+function draw2DIndividualVectors(app, model) {
+  const backgroundColor = rgb(10, 5, 35);
+
+  drawRect(model.vectorListLeft, model.vectorListTop, model.vectorListWidth, model.vectorListHeight,
+    { fill: rgb(15, 10, 40), border: 'white', borderWidth: 1 });
+
+  model.updateMaxScroll();
+
+  if (model.vectors.length) {
+    const maxLength = Math.max(...model.vectors.map(v => Math.max(v.baseLength, v.length)));
+    const cardInnerWidth = model.vectorListWidth - 20;
+    const cardDisplayRadius = Math.min(cardInnerWidth / 3, (model.vectorCardHeight - 80) / 2) * 0.9;
+    const sharedScale = maxLength > 0 ? cardDisplayRadius / maxLength : 1;
+
+    let currentY = model.vectorListTop + 10 - model.scrollOffset;
+    model.vectors.forEach((vec, i) => {
+      const cardY = currentY;
+      if (cardY + model.vectorCardHeight > model.vectorListTop && cardY < model.vectorListTop + model.vectorListHeight) {
+        draw2DVectorCard(model, vec, i, model.vectorListLeft + 10, cardY,
+          model.vectorListWidth - 20, model.vectorCardHeight, sharedScale);
+        drawGainSlider(vec, model.vectorListLeft + 10, cardY, model.vectorListWidth - 20, model.vectorCardHeight);
+      }
+      currentY += model.vectorCardHeight + model.vectorCardSpacing;
+    });
+  }
+
+  drawRect(0, 0, model.dividerX, model.vectorListTop, { fill: backgroundColor });
+  drawRect(0, model.vectorListTop + model.vectorListHeight,
+    model.dividerX, app.height - (model.vectorListTop + model.vectorListHeight), { fill: backgroundColor });
+
+  drawLabel("Fourier Series Terms", model.dividerX / 2, model.vectorListTop - 15, { fill: 'white', size: 16, bold: true });
+
+  if (model.maxScrollOffset > 0) {
+    const scrollbarHeight = Math.max(30, (model.vectorListHeight / (model.vectorListHeight + model.maxScrollOffset)) * model.vectorListHeight);
+    const scrollbarY = model.vectorListTop + (model.scrollOffset / model.maxScrollOffset) * (model.vectorListHeight - scrollbarHeight);
+    const scrollbarX = model.vectorListLeft + model.vectorListWidth - 8;
+    drawRect(scrollbarX, scrollbarY, 5, scrollbarHeight, { fill: 'white', opacity: 50 });
+  }
+}
+
+const SCI_THRESHOLD = 0.01;
+
+function formatComplex(z) {
+  const size = cAbs(z);
+  if (size === 0) return '0+0i';
+
+  if (size < SCI_THRESHOLD) {
+    const sci = (v) => {
+      if (Math.abs(v) < size * 1e-3) return ['0', false];
+      const s = Math.abs(v).toExponential(2); // e.g. "2.04e-4"
+      const [mantissa, exponent] = s.split('e');
+      return [`${mantissa}e${parseInt(exponent, 10)}`, v < 0];
+    };
+    const [aText, aNegative] = sci(z.re);
+    const [bText, bNegative] = sci(z.im);
+    return `${aNegative ? '-' : ''}${aText}${bNegative ? '-' : '+'}${bText}i`;
+  }
+
+  const places = Math.max(2, 2 - Math.floor(Math.log10(size)));
+
+  const fmt = (v) => {
+    const s = Math.abs(v).toFixed(places);
+    const isZero = s.replace(/[0.]/g, '') === '';
+    return [s, v < 0 && !isZero];
+  };
+
+  const [aText, aNegative] = fmt(z.re);
+  const [bText, bNegative] = fmt(z.im);
+  return `${aNegative ? '-' : ''}${aText}${bNegative ? '-' : '+'}${bText}i`;
+}
+
+function draw2DVectorCard(model, vec, index, x, y, width, height, sharedScale) {
+  const n = vec.harmonic;
+
+  drawRect(x, y, width, height, { fill: rgb(25, 20, 55), border: vec.color, borderWidth: 2 });
+
+  drawLabel(`Term #${index + 1}: n = ${n}`, x + width / 2, y + 12, { fill: vec.color, size: 12, bold: true });
+
+  const coeff = cScale(vec.coefficient, vec.gain !== undefined ? vec.gain : 1.0);
+  drawLabel(`(${formatComplex(coeff)}) \u00b7 e^(i\u00b7(${n})\u03c9t)`, x + width / 2, y + 28, { fill: 'white', size: 12 });
+
+  const centerX = x + width / 2;
+  const centerY = y + height / 2 + 5;
+  const scaledLength = vec.length * sharedScale;
+
+  const endX = centerX + scaledLength * Math.cos(vec.angle);
+  const endY = centerY + scaledLength * Math.sin(vec.angle);
+
+  drawCircle(centerX, centerY, scaledLength, { fill: null, border: vec.color, borderWidth: 1, opacity: 20 });
+  drawLine(centerX, centerY, endX, endY, { fill: vec.color, lineWidth: 2 });
+
+  const arrowSize = 3, arrowAngle = 0.5;
+  const leftX = endX - arrowSize * Math.cos(vec.angle - arrowAngle);
+  const leftY = endY - arrowSize * Math.sin(vec.angle - arrowAngle);
+  const rightX = endX - arrowSize * Math.cos(vec.angle + arrowAngle);
+  const rightY = endY - arrowSize * Math.sin(vec.angle + arrowAngle);
+  drawPolygon([endX, endY, leftX, leftY, rightX, rightY], { fill: vec.color });
+}
+
+// ====================
+// DECODE YOUR DRAWINGS PAGE VIEW
+// ====================
+
+function drawDecodeDrawingPage(app) {
+  const model = app.decodeDrawingModel;
+  drawBackground(app);
+
+  drawLabel('Draw Any Closed Shape As You Like', app.width / 2, model.titleY, { fill: 'white', size: 18, bold: true });
+
+  drawRect(model.boardLeft, model.boardTop, model.boardWidth, model.boardHeight,
+    { fill: null, border: 'white', borderWidth: 1, opacity: 30 });
+
+  let status, statusColor;
+  if (model.isCapturingDrawing) {
+    status = 'Recording... move back to your starting point to finish';
+    statusColor = 'cyan';
+  } else if (model.drawnPoints.length) {
+    status = 'Shape closed! Click Start to decode it, or press Space to redraw';
+    statusColor = 'lightGreen';
+  } else {
+    status = 'Press Space, then move the mouse over the board to draw';
+    statusColor = 'lightGray';
+  }
+  drawLabel(status, app.width / 2, model.boardTop + model.boardHeight + 20, { fill: statusColor, size: 13 });
+
+  if (model.drawnPoints.length >= 2) {
+    for (let i = 0; i < model.drawnPoints.length - 1; i++) {
+      const [x1, y1] = model.drawnPoints[i];
+      const [x2, y2] = model.drawnPoints[i + 1];
+      drawLine(x1, y1, x2, y2, { fill: 'cyan', lineWidth: 2 });
+    }
+  }
+
+  if (model.isCapturingDrawing && model.penX !== null) {
+    drawLine(model.penX, model.penY, model.cursorX, model.cursorY, { fill: 'white', lineWidth: 1, opacity: 40, dashes: true });
+    drawCircle(model.penX, model.penY, 3, { fill: 'cyan' });
+  }
+
+  drawButton(app);
+  drawHomeButton(app);
+}
+
+// ====================
+// INFO PANEL (opened by the "i" button on every page)
+// ====================
+
+const INFO_VECTORS = [
+  'Click "Add Vectors" to add as many vectors as you like.',
+  'Click "Start" to see what the vector sum draws.',
+  "Look at the graph on the right: it's a 1-D projection of the rotating vectors!",
+  'Scroll the "Individual Vectors" card, then change the radius and/or frequency of each vector to see how the output changes.',
+];
+
+const INFO_FOURIER = [
+  'Use the slider on the top of the target graph to change the number of vectors you want in the Fourier Series. Then watch how that changes the output, and compare it to the target. How close does the Fourier Series output get to the target?',
+  'Scroll the "Individual Vectors" card, then change the radius from its default value (calculated based on the math behind Fourier Series) and see how the output changes.',
+];
+
+const INFO_DRAWING_BOARD = [
+  'Draw any shape you like on the drawing board. Press the "Space" key to start recording your drawing. The recording will automatically end when the shape you drew is closed.',
+  'Click "Restart" to redraw your shape.',
+  'Click "Start" to start "decoding" the Fourier Series for the shape you drew.',
+];
+
+function getInfoContent(app) {
+  const page = app.currentPage;
+  if (page === 'vectors') return ['Play with Vectors', INFO_VECTORS];
+  if (page === 'drawings') return ['Decode your Drawings', INFO_DRAWING_BOARD];
+  if (['fourier-square', 'fourier-triangle', 'fourier-sawtooth'].includes(page) ||
+    get2DModelForPage(app, page) !== null) {
+    return ["Explore Fourier's Series", INFO_FOURIER];
+  }
+  return null;
+}
+
+function wrapText(text, maxChars) {
+  const lines = [];
+  let current = '';
+  for (const word of text.split(/\s+/)) {
+    if (current && current.length + 1 + word.length > maxChars) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = current ? current + ' ' + word : word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+function drawInfoPanel(app) {
+  const content = getInfoContent(app);
+  if (content === null) return;
+  const [title, bullets] = content;
+
+  const panelWidth = 640;
+  const textLeft = (app.width - panelWidth) / 2 + 40;
+  const lineHeight = 20;
+  const maxChars = Math.trunc((panelWidth - 80) / 7.2);
+
+  const wrapped = bullets.map(b => wrapText(b, maxChars));
+  let textHeight = wrapped.reduce((s, lines) => s + lines.length, 0) * lineHeight;
+  textHeight += (bullets.length - 1) * 10;
+  const panelHeight = 60 + textHeight + 45;
+  const panelLeft = (app.width - panelWidth) / 2;
+  const panelTop = (app.height - panelHeight) / 2;
+
+  drawRect(0, 0, app.width, app.height, { fill: 'black', opacity: 50 });
+  drawRect(panelLeft, panelTop, panelWidth, panelHeight, { fill: rgb(20, 15, 50), border: 'cyan', borderWidth: 2 });
+
+  drawLabel(title, app.width / 2, panelTop + 28, { fill: 'cyan', size: 18, bold: true });
+
+  let y = panelTop + 60;
+  for (const lines of wrapped) {
+    drawCircle(textLeft - 14, y + lineHeight / 2, 3, { fill: 'cyan' });
+    for (const line of lines) {
+      drawLabel(line, textLeft, y + lineHeight / 2, { fill: 'white', size: 13, align: 'left' });
+      y += lineHeight;
+    }
+    y += 10;
+  }
+
+  drawLabel('Click anywhere to close', app.width / 2, panelTop + panelHeight - 20,
+    { fill: 'lightGray', size: 11, italic: true });
+}
+
+function redrawAll(app) {
+  drawCurrentPage(app);
+  if (app.showInfoPanel) drawInfoPanel(app);
+}
+
+function drawCurrentPage(app) {
+  if (app.currentPage === 'home') { drawHomePage(app); return; }
+  if (app.currentPage === 'drawings') { drawDecodeDrawingPage(app); return; }
+  if (app.currentPage === 'fourier-square') { drawFourierPage(app); return; }
+  if (app.currentPage === 'fourier-triangle') { drawTrianglePage(app); return; }
+  if (app.currentPage === 'fourier-sawtooth') { drawSawtoothPage(app); return; }
+
+  const shape2DModel = get2DModelForPage(app, app.currentPage);
+  if (shape2DModel !== null) { draw2DShapePage(app, shape2DModel); return; }
+
+  drawBackground(app);
+  drawDivider(app);
+  drawIndividualVectors(app);
+  drawVector(app);
+  drawGraph(app);
+  drawButton(app);
+  drawHomeButton(app);
+}
+
+// ====================
+// CONTROLLER
+// ====================
+
+function get2DModelForPage(app, page) {
+  if (page === 'fourier-2d-triangle') return app.fourier2DTriangleModel;
+  if (page === 'fourier-2d-square') return app.fourier2DSquareModel;
+  if (page === 'fourier-2d-f') return app.fourier2DFModel;
+  if (page === 'fourier-2d-drawing') return app.fourier2DDrawingModel;
+  return null;
+}
+
+function onAppStart(app) {
+  app.currentPage = 'home';
+  app.model = new Model(app.width, app.height);
+  app.fourierModel = new FourierModel(app.width, app.height, 9, 'square');
+  app.triangleModel = new FourierModel(app.width, app.height, 9, 'triangle');
+  app.sawtoothModel = new FourierModel(app.width, app.height, 9, 'sawtooth');
+  app.fourier2DTriangleModel = new Fourier2DModel(app.width, app.height, 9, 'triangle');
+  app.fourier2DSquareModel = new Fourier2DModel(app.width, app.height, 9, 'square');
+  app.fourier2DFModel = new Fourier2DModel(app.width, app.height, 9, 'f');
+  app.decodeDrawingModel = new DecodeDrawingModel(app.width, app.height);
+  app.showInfoPanel = false;
+  makeHomeWaves(app);
+  app.fourier2DDrawingModel = null;
+  app.stepsPerSecond = 60;
+
+  app.hoveredNavItem = null;
+  app.hoveredFourierOption = null;
+  app.hovered1DOption = null;
+  app.hovered2DOption = null;
+  app.activeFourierCategory = null;
+
+  let [finalX, finalY] = app.model.getFinalEndpoint();
+  app.model.waveData = [finalY];
+  app.model.trailData = [[finalX, finalY]];
+
+  [finalX, finalY] = app.fourierModel.getFinalEndpoint();
+  app.fourierModel.waveData = [finalY];
+  app.fourierModel.trailData = [[finalX, finalY]];
+
+  [finalX, finalY] = app.triangleModel.getFinalEndpoint();
+  app.triangleModel.waveData = [finalY];
+  app.triangleModel.trailData = [[finalX, finalY]];
+
+  [finalX, finalY] = app.sawtoothModel.getFinalEndpoint();
+  app.sawtoothModel.waveData = [finalY];
+  app.sawtoothModel.trailData = [[finalX, finalY]];
+}
+
+function onStep(app) {
+  if (app.currentPage === 'vectors') app.model.update();
+  else if (app.currentPage === 'fourier-square') app.fourierModel.update();
+  else if (app.currentPage === 'fourier-triangle') app.triangleModel.update();
+  else if (app.currentPage === 'fourier-sawtooth') app.sawtoothModel.update();
+  else if (get2DModelForPage(app, app.currentPage) !== null) get2DModelForPage(app, app.currentPage).update();
+}
+
+function onMouseMove(app, mouseX, mouseY) {
+  if (app.currentPage === 'drawings') {
+    app.decodeDrawingModel.addTracePoint(mouseX, mouseY);
+    return;
+  }
+
+  if (app.currentPage !== 'home') return;
+
+  const hoveredItem = getHoveredNavItem(app, mouseX, mouseY);
+
+  const submenuX = 720 - 50;
+  const submenuY = BAND_HEIGHT;
+  const submenuWidth = 100;
+  const itemHeight = 35;
+  const submenu1 = getFourierSubmenu();
+  const submenu1Height = submenu1.length * itemHeight;
+
+  const inFirstSubmenu = (submenuX <= mouseX && mouseX <= submenuX + submenuWidth &&
+    submenuY <= mouseY && mouseY <= submenuY + submenu1Height);
+
+  const submenu2X = submenuX + submenuWidth;
+  const submenu2Width1D = 120;
+  const submenu2Width2D = 150;
+
+  const submenu2Y_1D = submenuY;
+  const submenu1D = getFourier1DSubmenu();
+  const submenu2Height_1D = submenu1D.length * itemHeight;
+
+  const submenu2Y_2D = submenuY + itemHeight;
+  const submenu2D = getFourier2DSubmenu();
+  const submenu2Height_2D = submenu2D.length * itemHeight;
+
+  const submenu2ColumnRight = submenu2X + Math.max(submenu2Width1D, submenu2Width2D);
+  const submenu2ColumnBottom = Math.max(submenu2Y_1D + submenu2Height_1D, submenu2Y_2D + submenu2Height_2D);
+  const inSecondColumn = (submenu2X <= mouseX && mouseX <= submenu2ColumnRight &&
+    submenuY <= mouseY && mouseY <= submenu2ColumnBottom);
+
+  const inMenuComplex = inFirstSubmenu || inSecondColumn;
+
+  if ((hoveredItem !== null && hoveredItem.text === "Explore Fourier's Series") || inMenuComplex) {
+    app.hoveredNavItem = { text: "Explore Fourier Series", cx: 720, page: null, hasSubmenu: true };
+  } else {
+    app.hoveredNavItem = hoveredItem;
+  }
+
+  app.hoveredFourierOption = null;
+  app.hovered1DOption = null;
+  app.hovered2DOption = null;
+
+  if (app.hoveredNavItem === null || app.hoveredNavItem.text !== "Explore Fourier Series") {
+    app.activeFourierCategory = null;
+    return;
+  }
+
+  if (inFirstSubmenu) {
+    for (let i = 0; i < submenu1.length; i++) {
+      const itemY = submenuY + i * itemHeight;
+      if (itemY <= mouseY && mouseY <= itemY + itemHeight) {
+        app.activeFourierCategory = submenu1[i].text;
+        break;
+      }
+    }
+  } else if (!inSecondColumn) {
+    app.activeFourierCategory = null;
+  }
+
+  app.hoveredFourierOption = app.activeFourierCategory;
+
+  if (app.hoveredFourierOption === '1-D') {
+    for (let i = 0; i < submenu1D.length; i++) {
+      const itemY = submenu2Y_1D + i * itemHeight;
+      if (submenu2X <= mouseX && mouseX <= submenu2X + submenu2Width1D &&
+        itemY <= mouseY && mouseY <= itemY + itemHeight) {
+        app.hovered1DOption = submenu1D[i].text;
+        break;
+      }
+    }
+  } else if (app.hoveredFourierOption === '2-D') {
+    for (let i = 0; i < submenu2D.length; i++) {
+      const itemY = submenu2Y_2D + i * itemHeight;
+      if (submenu2X <= mouseX && mouseX <= submenu2X + submenu2Width2D &&
+        itemY <= mouseY && mouseY <= itemY + itemHeight) {
+        app.hovered2DOption = submenu2D[i].text;
+        break;
+      }
+    }
+  }
+}
+
+function onMousePress(app, mouseX, mouseY) {
+  if (app.showInfoPanel) {
+    app.showInfoPanel = false;
+    return;
+  }
+
+  if (app.currentPage === 'home') {
+    onMouseMove(app, mouseX, mouseY);
+
+    const target = isClickOnNavItem(app, mouseX, mouseY);
+    if (target !== null) { app.currentPage = target; return; }
+
+    if (app.hovered1DOption === 'Square Wave') { app.currentPage = 'fourier-square'; return; }
+    if (app.hovered1DOption === 'Triangle Wave') { app.currentPage = 'fourier-triangle'; return; }
+    if (app.hovered1DOption === 'Sawtooth Wave') { app.currentPage = 'fourier-sawtooth'; return; }
+    if (app.hovered2DOption !== null) {
+      for (const option of getFourier2DSubmenu()) {
+        if (option.text === app.hovered2DOption) { app.currentPage = option.page; break; }
+      }
+      return;
+    }
+  }
+
+  if (app.currentPage === 'fourier-square') {
+    const model = app.fourierModel;
+    if (isClickOnHomeButton(mouseX, mouseY)) { app.currentPage = 'home'; }
+    else if (model.isPointInInfoButton(mouseX, mouseY)) { app.showInfoPanel = true; }
+    else if (model.isPointInStartStopButton(mouseX, mouseY)) { model.toggleRotation(); }
+    else if (model.isPointInRestartButton(mouseX, mouseY)) { model.restart(); }
+    else if (model.isPointInNumTermsSlider(mouseX, mouseY)) { model.isDraggingNumTermsSlider = true; }
+    else if (getGainSliderAtPoint(model, mouseX, mouseY) !== null) {
+      model.activeGainSlider = getGainSliderAtPoint(model, mouseX, mouseY);
+      updateGainFromMouse(model, mouseX);
+    } else if (model.isPointInVectorList(mouseX, mouseY)) {
+      model.isDraggingList = true;
+      model.dragStartMouseY = mouseY;
+      model.dragStartScrollOffset = model.scrollOffset;
+    }
+    return;
+  }
+
+  if (app.currentPage === 'fourier-triangle') {
+    const model = app.triangleModel;
+    if (isClickOnHomeButton(mouseX, mouseY)) { app.currentPage = 'home'; }
+    else if (model.isPointInInfoButton(mouseX, mouseY)) { app.showInfoPanel = true; }
+    else if (model.isPointInStartStopButton(mouseX, mouseY)) { model.toggleRotation(); }
+    else if (model.isPointInRestartButton(mouseX, mouseY)) { model.restart(); }
+    else if (model.isPointInNumTermsSlider(mouseX, mouseY)) { model.isDraggingNumTermsSlider = true; }
+    else if (getGainSliderAtPoint(model, mouseX, mouseY) !== null) {
+      model.activeGainSlider = getGainSliderAtPoint(model, mouseX, mouseY);
+      updateGainFromMouse(model, mouseX);
+    } else if (model.isPointInVectorList(mouseX, mouseY)) {
+      model.isDraggingList = true;
+      model.dragStartMouseY = mouseY;
+      model.dragStartScrollOffset = model.scrollOffset;
+    }
+    return;
+  }
+
+  if (app.currentPage === 'fourier-sawtooth') {
+    const model = app.sawtoothModel;
+    if (isClickOnHomeButton(mouseX, mouseY)) { app.currentPage = 'home'; }
+    else if (model.isPointInInfoButton(mouseX, mouseY)) { app.showInfoPanel = true; }
+    else if (model.isPointInStartStopButton(mouseX, mouseY)) { model.toggleRotation(); }
+    else if (model.isPointInRestartButton(mouseX, mouseY)) { model.restart(); }
+    else if (model.isPointInNumTermsSlider(mouseX, mouseY)) { model.isDraggingNumTermsSlider = true; }
+    else if (getGainSliderAtPoint(model, mouseX, mouseY) !== null) {
+      model.activeGainSlider = getGainSliderAtPoint(model, mouseX, mouseY);
+      updateGainFromMouse(model, mouseX);
+    } else if (model.isPointInVectorList(mouseX, mouseY)) {
+      model.isDraggingList = true;
+      model.dragStartMouseY = mouseY;
+      model.dragStartScrollOffset = model.scrollOffset;
+    }
+    return;
+  }
+
+  if (get2DModelForPage(app, app.currentPage) !== null) {
+    const model = get2DModelForPage(app, app.currentPage);
+
+    if (model.showInfoPopup) { model.showInfoPopup = false; return; }
+
+    if (isClickOnHomeButton(mouseX, mouseY)) { app.currentPage = 'home'; }
+    else if (model.isPointInInfoButton(mouseX, mouseY)) { app.showInfoPanel = true; }
+    else if (model.isPointInStartStopButton(mouseX, mouseY)) { model.toggleRotation(); }
+    else if (model.isPointInRestartButton(mouseX, mouseY)) { model.restart(); }
+    else if (model.isPointInNumTermsSlider(mouseX, mouseY)) { model.isDraggingNumTermsSlider = true; }
+    else if (model.isPointInVectorsPanel(mouseX, mouseY)) { model.showInfoPopup = true; }
+    else if (getGainSliderAtPoint(model, mouseX, mouseY) !== null) {
+      model.activeGainSlider = getGainSliderAtPoint(model, mouseX, mouseY);
+      updateGainFromMouse(model, mouseX);
+    } else if (model.isPointInVectorList(mouseX, mouseY)) {
+      model.isDraggingList = true;
+      model.dragStartMouseY = mouseY;
+      model.dragStartScrollOffset = model.scrollOffset;
+    }
+    return;
+  }
+
+  if (app.currentPage === 'drawings') {
+    const model = app.decodeDrawingModel;
+    if (isClickOnHomeButton(mouseX, mouseY)) { app.currentPage = 'home'; }
+    else if (model.isPointInInfoButton(mouseX, mouseY)) { app.showInfoPanel = true; }
+    else if (model.isPointInStartStopButton(mouseX, mouseY)) {
+      if (model.hasClosedShape()) {
+        app.fourier2DDrawingModel = new Fourier2DModel(app.width, app.height, 9, 'drawing', model.getFourierSamples());
+        app.currentPage = 'fourier-2d-drawing';
+      }
+    } else if (model.isPointInRestartButton(mouseX, mouseY)) { model.restart(); }
+    return;
+  }
+
+  if (app.currentPage === 'vectors') {
+    const model = app.model;
+    if (isClickOnHomeButton(mouseX, mouseY)) { app.currentPage = 'home'; }
+    else if (model.isPointInInfoButton(mouseX, mouseY)) { app.showInfoPanel = true; }
+    else if (model.isPointInStartStopButton(mouseX, mouseY)) { model.toggleRotation(); }
+    else if (model.isPointInRestartButton(mouseX, mouseY)) { model.restart(); }
+    else if (model.isPointInAddButton(mouseX, mouseY)) { model.addVector(); }
+    else {
+      const sliderInfo = getSliderAtPoint(app, mouseX, mouseY);
+      if (sliderInfo) {
+        model.activeSliderId = sliderInfo;
+      } else if (model.isPointInVectorList(mouseX, mouseY)) {
+        model.isDraggingList = true;
+        model.dragStartMouseY = mouseY;
+        model.dragStartScrollOffset = model.scrollOffset;
+      }
+    }
+    return;
+  }
+}
+
+function onMouseDrag(app, mouseX, mouseY) {
+  if (app.currentPage === 'vectors') {
+    const model = app.model;
+    if (model.activeSliderId) {
+      updateSliderValue(app, mouseX);
+    } else if (model.activeGainSlider !== null && model.activeGainSlider !== undefined) {
+      updateGainFromMouse(model, mouseX);
+    } else if (model.isDraggingList) {
+      const delta = mouseY - model.dragStartMouseY;
+      model.setScroll(model.dragStartScrollOffset - delta);
+    }
+  } else if (app.currentPage === 'fourier-square') {
+    const model = app.fourierModel;
+    if (model.isDraggingNumTermsSlider) {
+      let ratio = (mouseX - model.numTermsSliderLeft) / model.numTermsSliderWidth;
+      ratio = Math.max(0, Math.min(1, ratio));
+      model.setNumTerms(1 + ratio * (model.maxTerms - 1));
+    } else if (model.activeGainSlider !== null && model.activeGainSlider !== undefined) {
+      updateGainFromMouse(model, mouseX);
+    } else if (model.isDraggingList) {
+      const delta = mouseY - model.dragStartMouseY;
+      model.setScroll(model.dragStartScrollOffset - delta);
+    }
+  } else if (app.currentPage === 'fourier-triangle') {
+    const model = app.triangleModel;
+    if (model.isDraggingNumTermsSlider) {
+      let ratio = (mouseX - model.numTermsSliderLeft) / model.numTermsSliderWidth;
+      ratio = Math.max(0, Math.min(1, ratio));
+      model.setNumTerms(1 + ratio * (model.maxTerms - 1));
+    } else if (model.activeGainSlider !== null && model.activeGainSlider !== undefined) {
+      updateGainFromMouse(model, mouseX);
+    } else if (model.isDraggingList) {
+      const delta = mouseY - model.dragStartMouseY;
+      model.setScroll(model.dragStartScrollOffset - delta);
+    }
+  } else if (app.currentPage === 'fourier-sawtooth') {
+    const model = app.sawtoothModel;
+    if (model.isDraggingNumTermsSlider) {
+      let ratio = (mouseX - model.numTermsSliderLeft) / model.numTermsSliderWidth;
+      ratio = Math.max(0, Math.min(1, ratio));
+      model.setNumTerms(1 + ratio * (model.maxTerms - 1));
+    } else if (model.activeGainSlider !== null && model.activeGainSlider !== undefined) {
+      updateGainFromMouse(model, mouseX);
+    } else if (model.isDraggingList) {
+      const delta = mouseY - model.dragStartMouseY;
+      model.setScroll(model.dragStartScrollOffset - delta);
+    }
+  } else if (get2DModelForPage(app, app.currentPage) !== null) {
+    const model = get2DModelForPage(app, app.currentPage);
+    if (model.isDraggingNumTermsSlider) {
+      let ratio = (mouseX - model.numTermsSliderLeft) / model.numTermsSliderWidth;
+      ratio = Math.max(0, Math.min(1, ratio));
+      model.setNumTerms(1 + ratio * (model.maxTerms - 1));
+    } else if (model.activeGainSlider !== null && model.activeGainSlider !== undefined) {
+      updateGainFromMouse(model, mouseX);
+    } else if (model.isDraggingList) {
+      const delta = mouseY - model.dragStartMouseY;
+      model.setScroll(model.dragStartScrollOffset - delta);
+    }
+  }
+}
+
+function onMouseRelease(app, mouseX, mouseY) {
+  if (app.currentPage === 'vectors') {
+    app.model.isDraggingList = false;
+    app.model.activeSliderId = null;
+  } else if (app.currentPage === 'fourier-square') {
+    app.fourierModel.isDraggingList = false;
+    app.fourierModel.isDraggingNumTermsSlider = false;
+    app.fourierModel.activeGainSlider = null;
+  } else if (app.currentPage === 'fourier-triangle') {
+    app.triangleModel.isDraggingList = false;
+    app.triangleModel.isDraggingNumTermsSlider = false;
+    app.triangleModel.activeGainSlider = null;
+  } else if (app.currentPage === 'fourier-sawtooth') {
+    app.sawtoothModel.isDraggingList = false;
+    app.sawtoothModel.isDraggingNumTermsSlider = false;
+    app.sawtoothModel.activeGainSlider = null;
+  } else if (get2DModelForPage(app, app.currentPage) !== null) {
+    const model = get2DModelForPage(app, app.currentPage);
+    model.isDraggingNumTermsSlider = false;
+    model.isDraggingList = false;
+    model.activeGainSlider = null;
+  }
+}
+
+function onKeyPress(app, key) {
+  if (app.currentPage === 'vectors') {
+    const model = app.model;
+    if (key === 'up') model.scroll(-30);
+    else if (key === 'down') model.scroll(30);
+  } else if (app.currentPage === 'fourier-square') {
+    const model = app.fourierModel;
+    if (key === 'up') model.scroll(-30);
+    else if (key === 'down') model.scroll(30);
+  } else if (app.currentPage === 'fourier-triangle') {
+    const model = app.triangleModel;
+    if (key === 'up') model.scroll(-30);
+    else if (key === 'down') model.scroll(30);
+  } else if (app.currentPage === 'fourier-sawtooth') {
+    const model = app.sawtoothModel;
+    if (key === 'up') model.scroll(-30);
+    else if (key === 'down') model.scroll(30);
+  } else if (app.currentPage === 'drawings') {
+    if (String(key).toLowerCase() === 'space') {
+      app.decodeDrawingModel.startCapturing();
+    }
+  }
+}
+
+// ====================
+// BOOTSTRAP: wire up the canvas, mouse/keyboard events, and the main loop
+// ====================
+
+const app = { width: canvas.width, height: canvas.height };
+let isMouseDown = false;
+
+function getCanvasCoords(evt) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  const scaleY = canvas.height / rect.height;
+  return [(evt.clientX - rect.left) * scaleX, (evt.clientY - rect.top) * scaleY];
+}
+
+canvas.addEventListener('mousemove', (evt) => {
+  const [x, y] = getCanvasCoords(evt);
+  onMouseMove(app, x, y);
+  if (isMouseDown) onMouseDrag(app, x, y);
+});
+
+canvas.addEventListener('mousedown', (evt) => {
+  const [x, y] = getCanvasCoords(evt);
+  isMouseDown = true;
+  onMousePress(app, x, y);
+});
+
+window.addEventListener('mouseup', (evt) => {
+  if (!isMouseDown) return;
+  const [x, y] = getCanvasCoords(evt);
+  isMouseDown = false;
+  onMouseRelease(app, x, y);
+});
+
+window.addEventListener('keydown', (evt) => {
+  let key = null;
+  if (evt.key === 'ArrowUp') key = 'up';
+  else if (evt.key === 'ArrowDown') key = 'down';
+  else if (evt.key === ' ' || evt.code === 'Space') key = 'space';
+  else return;
+
+  evt.preventDefault();
+  onKeyPress(app, key);
+});
+
+onAppStart(app);
+
+let lastTime = performance.now();
+const stepIntervalMs = 1000 / 60; // app.stepsPerSecond
+let accumulator = 0;
+
+function mainLoop(now) {
+  const dt = now - lastTime;
+  lastTime = now;
+  accumulator += dt;
+
+  while (accumulator >= stepIntervalMs) {
+    onStep(app);
+    accumulator -= stepIntervalMs;
+  }
+
+  ctx.clearRect(0, 0, app.width, app.height);
+  redrawAll(app);
+
+  requestAnimationFrame(mainLoop);
+}
+
+requestAnimationFrame(mainLoop);
+</script>
+</body>
+</html>
